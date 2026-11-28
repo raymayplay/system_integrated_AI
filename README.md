@@ -2,18 +2,19 @@
 
 Ray is a voice-first assistant for your Windows PC with a futuristic, Siri-style interface.
 Say **"Hey Ray"** and it chimes, listens and answers out loud, like Alexa. Then it actually does
-what you asked: opens apps, plays YouTube, changes settings, and with **agent mode** (Claude)
-it can drive your browser like Comet: book things, fill in job applications, research with
+what you asked: opens apps, plays YouTube, changes settings, and with **agent mode** (a local AI
+model on your GPU) it can drive your browser like Comet: book things, fill in job applications, research with
 live web search like Perplexity, and write code or hand it to Claude Code.
 
 ## Quick start
 
 ```bash
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+conda create -n ray python=3.12 -y
+conda activate ray
+pip install -r requirements.txt
 ```
 
-Then double-click **`launch_ray.cmd`** (or run `.\.venv\Scripts\python.exe pew.py`).
+Then double-click **`launch_ray.cmd`** (or run `python pew.py` with the `ray` environment active).
 
 The UI works without any packages. `requirements.txt` adds the microphone ("Hey Ray") and
 spoken replies. If `pyaudio` fails to install, try `pip install pipwin && pipwin install pyaudio`,
