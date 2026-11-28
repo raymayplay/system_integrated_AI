@@ -106,7 +106,9 @@ class RayApp:
             on_state=lambda state: self.post(self.set_state, state),
             on_error=lambda message: self.post(self._voice_error, message),
             is_speaking=lambda: self.speaker.busy,
+            on_heard=lambda text: self.post(self._heard_text, text),
         )
+        self._heard: tuple[str, float] = ("", 0.0)
 
         self.canvas = tk.Canvas(self.root, highlightthickness=0, bd=0, bg=BG_BOTTOM)
         self.canvas.pack(fill="both", expand=True)
@@ -117,6 +119,7 @@ class RayApp:
         self.root.bind("<Escape>", lambda _e: self.stop())
 
         self.listener.start()
+        self._register_global_hotkey()
         agent = self.engine.agent
         if agent is not None:
             agent.ask_user = self.ask_user_blocking
@@ -180,7 +183,7 @@ class RayApp:
         c.tag_bind("mic", "<Leave>", lambda _e: c.config(cursor=""))
         c.tag_bind("orb", "<Button-1>", lambda _e: self.push_to_talk())
 
-        self.hint = c.create_text(0, 0, text="Enter to send  ·  Ctrl+Space to talk  ·  Esc to stop", fill=DIM, font=(FONT, 9))
+        self.hint = c.create_text(0, 0, text="Enter to send  ·  Ctrl+Alt+Space to talk from anywhere  ·  Esc to stop", fill=DIM, font=(FONT, 9))
 
     def _placeholder(self, show: bool) -> None:
         if show and not self.entry.get():
@@ -331,6 +334,9 @@ class RayApp:
             caption = (self._step.rstrip("\u2026") if self._step else caption) + "." * (1 + int(t * 3) % 3)
         if self.state == "idle" and not self.listener.available:
             caption = "Type below to talk to Ray"
+        heard, at = self._heard
+        if self.state == "idle" and heard and t - at < 3:
+            caption = f"Heard: \u201c{heard[:60]}\u201d"
         if self._question is not None and self.state in ("idle", "listening"):
             caption = "Waiting for your answer \u00b7 say or type it"
         c.itemconfig(self.caption, text=caption)
@@ -339,6 +345,7 @@ class RayApp:
     # ----------------------------------------------------------------- states
     def set_state(self, state: str) -> None:
         self.state = state
+        self._refresh_toggles()
         if state == "listening":
             self.speaker.stop()
 
@@ -349,14 +356,39 @@ class RayApp:
             self._follow_up = False
             self.listener.listen_now()
 
+    def _heard_text(self, text: str) -> None:
+        self._heard = (text, time.monotonic())
+
+    def _register_global_hotkey(self) -> None:
+        """Ctrl+Alt+Space talks to Ray even when another app is in front."""
+        if os.name != "nt" or not self.listener.available:
+            return
+
+        def loop() -> None:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            if not user32.RegisterHotKey(None, 1, 0x0001 | 0x0002 | 0x4000, 0x20):  # Alt+Ctrl, no repeat, Space
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    self.post(self.push_to_talk)
+
+        threading.Thread(target=loop, daemon=True, name="ray-hotkey").start()
+
     def _voice_error(self, message: str) -> None:
+        self._refresh_toggles()
         self.set_state("idle")
         self.canvas.itemconfig(self.caption, text=message)
         self._show(None, message)
 
     def _refresh_toggles(self) -> None:
         if not self.listener.available:
-            self.canvas.itemconfig(self.wake_toggle, text="● VOICE OFF", fill=DIM)
+            self.canvas.itemconfig(self.wake_toggle, text="● VOICE OFF · click for why", fill=DIM)
+        elif self.listener.mic_error:
+            self.canvas.itemconfig(self.wake_toggle, text="● MIC PROBLEM", fill=RED)
         elif self.listener.wake_enabled:
             self.canvas.itemconfig(self.wake_toggle, text="● HEY RAY: ON", fill=GREEN)
         else:

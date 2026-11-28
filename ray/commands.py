@@ -22,7 +22,9 @@ from .system import APPS, FOLDERS, System
 from .youtube import Video
 
 WAKE_RE = re.compile(
-    r"\b(?:(?:hey|hi|hello|okay|ok|yo|a)[\s,]+(?:ray|rey|rae|wray|re|rate|bray|gray|grey|pray|reh)|ray|rey|rae)\b[\s,.!?]*",
+    # "Hey Ray" and the ways speech recognition tends to spell it ("Hey Rey", "Hay Ray", "Hairy"...)
+    r"\b(?:(?:hey|hay|hei|he|hi|hii|hello|okay|ok|yo|a)[\s,.!]+(?:ray|rey|rae|rai|raye|rei|wray|re|ra|rate|bray|gray|grey|pray|reh|rye)"
+    r"|hairy|hurray|hooray|heyray|ray|rey|rae|rai)\b[\s,.!?]*",
     re.I,
 )
 _FILLER_START = re.compile(
@@ -78,8 +80,13 @@ def find_wake_word(text: str, strict: bool = False) -> tuple[bool, str]:
     trigger Ray.
     """
     match = WAKE_RE.search(text)
-    if not match or (strict and len(text[: match.start()].split()) > 1):
+    if not match:
         return False, text.strip()
+    if strict:
+        words_before = len(text[: match.start()].split())
+        bare = re.fullmatch(r"(?:ray|rey|rae|rai|hairy|hurray|hooray|heyray)[\s,.!?]*", match.group(0), re.I)
+        if words_before > (0 if bare else 2):
+            return False, text.strip()
     return True, text[match.end():].strip(" ,.!?")
 
 

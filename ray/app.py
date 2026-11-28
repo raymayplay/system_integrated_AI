@@ -3,11 +3,86 @@
 from __future__ import annotations
 
 import argparse
+import array
+import logging
+import math
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LOG_FILE = Path.home() / ".ray" / "ray.log"
+
+
+def setup_logging() -> None:
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_FILE, level=logging.INFO, encoding="utf-8",
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def voice_test() -> int:
+    """Checks every piece of the voice pipeline and prints what's wrong, step by step."""
+    from .commands import find_wake_word
+    from .voice import Listener, _enable_cuda
+
+    print("\n=== Ray voice test ===\n")
+    try:
+        import speech_recognition as sr
+        print(f"[ok]   SpeechRecognition {sr.__version__}")
+    except ImportError:
+        print("[FAIL] SpeechRecognition is missing.  Fix:  pip install SpeechRecognition")
+        return 1
+    try:
+        import pyaudio  # noqa: F401
+        print("[ok]   PyAudio")
+    except ImportError:
+        print("[FAIL] PyAudio is missing.  Fix:  conda install -c conda-forge pyaudio")
+        return 1
+    try:
+        import faster_whisper  # noqa: F401
+        gpu = _enable_cuda()
+        print(f"[ok]   Whisper speech recognition ({'NVIDIA GPU' if gpu else 'CPU'})")
+    except ImportError:
+        print("[warn] Whisper isn't installed, using Google speech (less accurate).  Fix:  pip install faster-whisper")
+
+    names = sr.Microphone.list_microphone_names()
+    print("\nAudio devices (set RAY_MIC=<number> to choose one):")
+    for index, name in enumerate(names):
+        print(f"  {index:>2}: {name}")
+    mic = os.getenv("RAY_MIC")
+    print(f"Using: {'device ' + mic if mic else 'the Windows default microphone'}")
+
+    listener = Listener(on_command=lambda t: None, on_state=lambda s: None, on_error=print)
+    recognizer = sr.Recognizer()
+    try:
+        with sr.Microphone(device_index=int(mic) if mic and mic.isdigit() else None) as source:
+            print("\nMeasuring background noise, stay quiet for 2 seconds...")
+            recognizer.adjust_for_ambient_noise(source, duration=2)
+            print(f"Noise level: {recognizer.energy_threshold:.0f} (normal is 50-1000; above 3000 means a very noisy room or wrong mic)")
+            for attempt in range(1, 4):
+                print(f"\n[{attempt}/3] Say: \"Hey Ray, open Notepad\"")
+                try:
+                    audio = recognizer.listen(source, timeout=8, phrase_time_limit=8)
+                except sr.WaitTimeoutError:
+                    print("[FAIL] Heard nothing. The mic may be muted, too quiet, or the wrong device (see the list above).")
+                    continue
+                samples = array.array("h", audio.get_raw_data(convert_width=2))
+                rms = math.sqrt(sum(x * x for x in samples) / max(1, len(samples)))
+                start = time.time()
+                text = listener._recognize(recognizer, audio, sr)
+                took = time.time() - start
+                print(f"  volume: {rms:.0f}{'  (very quiet: move closer or raise the mic level)' if rms < 300 else ''}")
+                print(f"  heard:  \"{text}\"  ({listener.last_engine or 'nothing'}, {took:.1f}s)")
+                heard, rest = find_wake_word(text, strict=True)
+                print(f"  [ok]   Wake word detected, command: \"{rest}\"" if heard else "  [FAIL] No \"Hey Ray\" detected in that.")
+    except Exception as exc:
+        print(f"[FAIL] Could not open the microphone: {exc}")
+        return 1
+    print(f"\nDone. Details are logged in {LOG_FILE}")
+    return 0
 
 
 def install_startup() -> str:
@@ -26,7 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ray, your desktop voice assistant")
     parser.add_argument("command", nargs="*", help="run one command without the UI, e.g. play lofi music")
     parser.add_argument("--install-startup", action="store_true", help="start Ray when you sign in to Windows")
+    parser.add_argument("--voice-test", action="store_true", help="check the microphone and speech recognition")
     args = parser.parse_args(argv)
+    setup_logging()
+
+    if args.voice_test:
+        return voice_test()
 
     if args.install_startup:
         print(install_startup())

@@ -73,14 +73,17 @@ sites you want it to use (LinkedIn, Gmail, booking sites); it remembers those lo
 | "Ask Claude Code to build me a to-do app" | Opens Claude Code in a terminal with the task |
 | "Find out why my PC is slow" | Runs PowerShell commands, **each one approved by you** |
 | "Open Notepad and write a shopping list: milk, eggs, bread" | Focuses the app and types into it |
+| "In Spotify, search for Arijit Singh and play the first song" | Reads Spotify's buttons and boxes on screen, clicks and types |
+| "Turn on Bluetooth" (with the agent) | Opens Settings and flips the switch itself |
+| "What's on my screen?" | Describes the screen (needs a vision model: `ollama pull qwen2.5vl:7b`) |
 | "Find my resume and open it" | Searches your folders and opens the file |
 
 Ray always asks before spending money, booking, submitting, sending messages or deleting
 anything, and you sign in, solve captchas and enter card details yourself. Press **Esc** to stop
 the agent at any time.
 
-You can also type in the box at the bottom, click the mic (or press **Ctrl+Space**) to talk without
-the wake word, click a video card to play it, and press **Esc** to stop Ray talking.
+You can also type in the box at the bottom, click the mic or press **Ctrl+Alt+Space** (works from
+any app) to talk without the wake word, click a video card to play it, and press **Esc** to stop Ray talking.
 Click **HEY RAY: ON** to turn the always-on wake word off, and **VOICE REPLIES** to mute spoken answers.
 
 ## Settings (environment variables)
@@ -97,6 +100,8 @@ Click **HEY RAY: ON** to turn the always-on wake word off, and **VOICE REPLIES**
 | `RAY_KEEP_ALIVE` | `60m` | How long the model stays loaded on the GPU |
 | `RAY_AGENT` | `local` | `claude` uses Claude (needs `ANTHROPIC_API_KEY`) |
 | `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
+| `RAY_MIC` | Windows default | Microphone number from `--voice-test` |
+| `RAY_VISION_MODEL` | first installed | Vision model for "what's on my screen" |
 | `RAY_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for agent mode |
 | `RAY_EFFORT` | `medium` | `low` is faster and cheaper, `high` is more careful |
 | `RAY_BROWSER_PATH` | | Use another Chromium browser (e.g. Brave) for agent mode |
@@ -107,6 +112,18 @@ and handles accents and app names well.
 The first time, it downloads its model (about 500 MB). If Whisper isn't installed, Ray uses
 Google's free web recognizer instead. The wake word only counts at the start of a sentence, so
 talking about Ray in the room won't trigger it.
+
+## Voice not working?
+
+Run the voice test. It checks each piece and tells you what's wrong:
+
+```bash
+python pew.py --voice-test
+```
+
+It lists your microphones; if Ray is using the wrong one, set `RAY_MIC` to its number
+(`setx RAY_MIC 2`, then reopen the terminal). While Ray runs, the caption briefly shows
+"Heard: ..." for everything it hears, and `~/.ray/ray.log` records it.
 
 ## Start with Windows
 
@@ -132,6 +149,7 @@ ray/local_agent.py agent mode on your GPU (Ollama), picks the best model
 ray/agent.py      agent mode with Claude (optional)
 ray/tools.py      everything the agents can do: apps, windows, keys, files, web, browser
 ray/browser.py    the browser window the agent drives (keeps your logins)
+ray/screen.py     reads and controls any app on screen (UI Automation, mouse, keyboard)
 ray/brain.py      local Ollama conversation (offline fallback)
 ray/voice.py      "Hey Ray" wake word, chime, text-to-speech
 ray/ui.py         the animated interface

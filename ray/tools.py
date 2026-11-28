@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from .browser import Browser, BrowserError
+from .screen import Screen, ScreenError
 from .system import IS_WINDOWS, System
 
 PROJECTS_DIR = Path.home() / "RayProjects"
@@ -47,6 +48,16 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _spec("focus_window", "Bring an open app window to the front by (part of) its title, e.g. 'Notepad', 'Visual Studio Code'.", {"title": _S}),
     _spec("type_text", "Type text into the app window that is currently in front (use focus_window first).", {"text": _S}),
     _spec("press_keys", "Press a key or shortcut in the app in front, e.g. 'enter', 'ctrl+s', 'ctrl+shift+t', 'alt+tab', 'win+d'.", {"keys": _S}),
+    _spec("screen_read", "Look at an app on the screen: brings it to the front and returns its text plus numbered buttons, menus, "
+          "tabs, links and text boxes. window='' means the app currently in front (not Ray). Use before screen_click / screen_type.",
+          {"window": _S}),
+    _spec("screen_click", "Click a numbered element from the latest screen_read. double=true for a double-click (e.g. open a file).",
+          {"element": _ELEMENT, "double": {"type": "boolean"}}),
+    _spec("screen_type", "Click a numbered text box from the latest screen_read, replace its text, and optionally press Enter.",
+          {"element": _ELEMENT, "text": _S, "submit": {"type": "boolean"}}),
+    _spec("screen_scroll", "Scroll the app in front up or down.", {"direction": {"type": "string", "enum": ["up", "down"]}}),
+    _spec("look_at_screen", "Take a screenshot and ask a vision model about it, for things screen_read can't describe "
+          "(pictures, videos, games, charts). Ask a specific question.", {"question": _S}),
     _spec("find_files", "Find files by name in the user's Desktop, Documents, Downloads, Pictures, Music, Videos and RayProjects.", {"name": _S}),
     _spec("read_file", "Read a text file (code, notes, csv...) and return its content.", {"path": _S}),
     _spec("write_file", f"Create or overwrite a text file (code, notes, documents). Relative paths are saved in {PROJECTS_DIR}. Returns the full path.",
@@ -82,13 +93,14 @@ STEP_LABELS = {
     "find_files": "Looking for", "read_file": "Reading a file", "write_file": "Writing a file", "open_path": "Opening",
     "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "ask_user": "Waiting for you",
     "browser_open": "Opening", "browser_read": "Reading the page", "browser_click": "Clicking", "browser_type": "Typing",
-    "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
+    "screen_read": "Looking at", "screen_click": "Clicking", "screen_type": "Typing", "screen_scroll": "Scrolling",
+    "look_at_screen": "Looking at the screen", "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
 }
 
 
 def step_label(name: str, args: Dict[str, Any]) -> str:
     label = STEP_LABELS.get(name, "Working")
-    detail = args.get("url") or args.get("query") or args.get("title") or args.get("name") or args.get("keys") or ""
+    detail = args.get("url") or args.get("query") or args.get("title") or args.get("window") or args.get("name") or args.get("keys") or ""
     if name in ("browser_open", "read_webpage"):
         detail = re.sub(r"^https?://(www\.)?", "", str(detail)).split("/")[0]
     return f"{label} {detail}".strip() + "…"
@@ -166,7 +178,9 @@ def read_webpage(url: str, limit: int = 6000) -> str:
 
 # ------------------------------------------------------------------- toolbox
 class ToolBox:
-    def __init__(self, system: System, quick_command: Callable[[str], str], browser: Browser, ask: Callable[[str], str]) -> None:
+    def __init__(self, system: System, quick_command: Callable[[str], str], browser: Browser, ask: Callable[[str], str],
+                 screen: Screen | None = None) -> None:
+        self.screen = screen or Screen()
         self.system = system
         self.quick_command = quick_command
         self.browser = browser
@@ -215,6 +229,25 @@ class ToolBox:
             return self.ask(args["question"])
         if name.startswith("browser_"):
             return self._browser(name, args)
+        if name.startswith("screen_") or name == "look_at_screen":
+            return self._screen(name, args)
+        return f"Error: unknown tool {name}"
+
+    def _screen(self, name: str, args: Dict[str, Any]) -> str:
+        sc = self.screen
+        try:
+            if name == "screen_read":
+                return sc.read(args["window"])
+            if name == "screen_click":
+                return sc.click(args["element"], args.get("double", False))
+            if name == "screen_type":
+                return sc.type(args["element"], args["text"], args.get("submit", False))
+            if name == "screen_scroll":
+                return sc.scroll(args["direction"])
+            if name == "look_at_screen":
+                return sc.look(args["question"])
+        except ScreenError as exc:
+            return f"Error: {exc}"
         return f"Error: unknown tool {name}"
 
     def _browser(self, name: str, args: Dict[str, Any]) -> str:

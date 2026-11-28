@@ -14,5 +14,9 @@ nvidia-cudnn-cu12==9.*; platform_system == "Windows"
 # Agent mode: drives your browser (uses your installed Chrome or Edge)
 playwright>=1.45.0
 
+# Agent mode: sees and controls any app on the screen
+uiautomation>=2.0.18; platform_system == "Windows"
+pillow>=10.0
+
 # Optional: Claude as the agent instead of the local model (set RAY_AGENT=claude)
 anthropic>=2.0.0

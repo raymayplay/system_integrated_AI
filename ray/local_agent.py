@@ -40,7 +40,7 @@ Rules:
 - Simple actions (open or close apps and websites, play YouTube, volume, pause, folders): quick_command.
 - Facts, news, prices, weather, anything current: web_search, then read_webpage on the best result if the snippets aren't enough.
 - Tasks on websites (booking, shopping, job applications, forms, accounts): browser_open, then click and type by the [number] of elements. The browser keeps the user's logins.
-- Controlling other apps: focus_window, then type_text or press_keys.
+- Controlling any app on the screen (Settings, File Explorer, Spotify, WhatsApp, Word...): open it, screen_read it, then screen_click / screen_type by [number]; screen_read again after each change. press_keys for shortcuts. look_at_screen only for pictures or when screen_read finds nothing.
 - Code: write_file (relative paths go in {PROJECTS_DIR}), then open_path. Big software projects: claude_code.
 - Before paying, booking, submitting, sending a message or deleting anything: ask_user and wait for yes.
 - Never make up personal details. Ask with ask_user.

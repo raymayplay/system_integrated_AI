@@ -298,7 +298,10 @@ class System:
     def powershell(self, command: str, timeout: int = 60) -> str:
         shell = ["powershell", "-NoProfile", "-Command", command] if IS_WINDOWS else ["bash", "-lc", command]
         try:
-            result = subprocess.run(shell, capture_output=True, text=True, timeout=timeout)
+            result = subprocess.run(
+                shell, capture_output=True, text=True, timeout=timeout,
+                creationflags=0x08000000 if IS_WINDOWS else 0,  # CREATE_NO_WINDOW: no console flashing up
+            )
         except FileNotFoundError as exc:
             return f"Error: {exc}"
         except subprocess.TimeoutExpired:
@@ -322,32 +325,17 @@ class System:
         return "True" in out
 
     def send_keys(self, text: str) -> bool:
-        if not IS_WINDOWS:
-            return False
-        keys = escape_sendkeys(text).replace("'", "''")
-        out = self.powershell(f"(New-Object -ComObject WScript.Shell).SendKeys('{keys}')")
-        return "error" not in out.lower() and "exception" not in out.lower()
+        from .screen import type_text
+
+        return type_text(text)
 
     def hotkey(self, combo: str) -> bool:
-        if not IS_WINDOWS:
-            return False
-        combo = combo.lower().replace(" ", "")
-        if combo.startswith("win+"):  # SendKeys has no Windows key: press it with keybd_event
-            import ctypes
+        from .screen import press_combo
 
-            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-            key = combo[4:]
-            vk = ord(key.upper()) if len(key) == 1 else {"tab": 0x09, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27}.get(key)
-            if vk is None:
-                return False
-            user32.keybd_event(0x5B, 0, 0, 0)
-            user32.keybd_event(vk, 0, 0, 0)
-            user32.keybd_event(vk, 0, 2, 0)
-            user32.keybd_event(0x5B, 0, 2, 0)
-            return True
-        keys = hotkey_to_sendkeys(combo).replace("'", "''")
-        out = self.powershell(f"(New-Object -ComObject WScript.Shell).SendKeys('{keys}')")
-        return "exception" not in out.lower()
+        try:
+            return press_combo(combo)
+        except ValueError:
+            return False
 
     # ----- files ------------------------------------------------------------
     def find_files(self, name: str, limit: int = 30) -> list[str]:
@@ -373,33 +361,3 @@ class System:
             return bool(ctypes.windll.user32.LockWorkStation())  # type: ignore[attr-defined]
         return subprocess.call(["loginctl", "lock-session"]) == 0
 
-
-_SENDKEYS_SPECIAL = set("+^%~(){}[]")
-_KEY_NAMES = {
-    "enter": "{ENTER}", "return": "{ENTER}", "tab": "{TAB}", "esc": "{ESC}", "escape": "{ESC}", "space": " ",
-    "backspace": "{BACKSPACE}", "delete": "{DELETE}", "del": "{DELETE}", "up": "{UP}", "down": "{DOWN}",
-    "left": "{LEFT}", "right": "{RIGHT}", "home": "{HOME}", "end": "{END}", "pageup": "{PGUP}", "pagedown": "{PGDN}",
-    **{f"f{i}": f"{{F{i}}}" for i in range(1, 13)},
-}
-_MODIFIERS = {"ctrl": "^", "control": "^", "alt": "%", "shift": "+"}
-
-
-def escape_sendkeys(text: str) -> str:
-    """Make literal text safe for WScript SendKeys (which treats + ^ % ~ ( ) { } [ ] as commands)."""
-    out = []
-    for ch in text:
-        if ch in _SENDKEYS_SPECIAL:
-            out.append("{" + ch + "}")
-        elif ch == "\n":
-            out.append("{ENTER}")
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-def hotkey_to_sendkeys(combo: str) -> str:
-    """'ctrl+shift+t' -> '^+t', 'alt+f4' -> '%{F4}', 'enter' -> '{ENTER}'."""
-    parts = [p for p in combo.lower().replace(" ", "").split("+") if p]
-    prefix = "".join(_MODIFIERS[p] for p in parts[:-1] if p in _MODIFIERS)
-    key = parts[-1] if parts else ""
-    return prefix + _KEY_NAMES.get(key, escape_sendkeys(key))
