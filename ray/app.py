@@ -15,6 +15,18 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG_FILE = Path.home() / ".ray" / "ray.log"
 
 
+def remember_python() -> None:
+    """Save which Python runs Ray, so launch_ray.cmd starts the same one (with all the packages)."""
+    if os.name != "nt":
+        return
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    try:
+        (LOG_FILE.parent / "pythonw.txt").write_text(str(pythonw if pythonw.exists() else exe), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def setup_logging() -> None:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
@@ -81,8 +93,37 @@ def voice_test() -> int:
     except Exception as exc:
         print(f"[FAIL] Could not open the microphone: {exc}")
         return 1
-    print(f"\nDone. Details are logged in {LOG_FILE}")
-    return 0
+    return live_listening_test()
+
+
+def live_listening_test() -> int:
+    """Runs the exact always-on listener the app uses."""
+    import threading
+
+    from .voice import Listener
+
+    print("\n=== Always-on listening test (exactly like the app) ===")
+    print("Say \"Hey Ray\", wait for the chime, then say \"open Notepad\". (Or say it all in one go.) You have 30 seconds.\n")
+    received = threading.Event()
+
+    def on_command(text: str) -> None:
+        print(f"  [ok]   Command received: \"{text}\"")
+        received.set()
+
+    listener = Listener(
+        on_command=on_command,
+        on_state=lambda state: print(f"  state: {state}"),
+        on_error=lambda message: print(f"  [FAIL] {message}"),
+        on_heard=lambda text: print(f"  heard: \"{text}\""),
+    )
+    listener.wake_enabled = True
+    listener.start()
+    if received.wait(30):
+        print(f"\nVoice works. Details are logged in {LOG_FILE}")
+        return 0
+    print("\n[FAIL] No command came through in 30 seconds. Paste this whole output to get it fixed.")
+    print(f"Details are logged in {LOG_FILE}")
+    return 1
 
 
 def install_startup() -> str:
@@ -104,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voice-test", action="store_true", help="check the microphone and speech recognition")
     args = parser.parse_args(argv)
     setup_logging()
+    remember_python()
 
     if args.voice_test:
         return voice_test()
