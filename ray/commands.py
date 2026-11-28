@@ -123,7 +123,9 @@ class CommandEngine:
     ) -> None:
         self.system = system or System()
         self.brain = brain or Brain()
-        self.notes_path = notes_path or Path.home() / ".ray" / "notes.txt"
+        from .tools import NOTES_PATH
+
+        self.notes_path = notes_path or NOTES_PATH
         self.search_youtube = search_youtube
         self.videos: List[Video] = []  # last YouTube results, for "play that video"
         self.video_index: Optional[int] = None  # which result is playing
@@ -143,7 +145,7 @@ class CommandEngine:
         return self._handle_one(clean(command), from_brain=True).text
 
     def _instant(self, t: str) -> Optional[Reply]:
-        for handler in (self._coding, self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
+        for handler in (self._coding, self._apps, self._reminder, self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
             reply = handler(t)
             if reply is not None:
                 return reply
@@ -181,6 +183,8 @@ class CommandEngine:
         for handler in (
             self._confirmation,
             self._coding,
+            self._apps,
+            self._reminder,
             self._conversation,
             self._clock,
             self._media,
@@ -260,6 +264,57 @@ class CommandEngine:
             self.pending = (question, lambda: Reply(self.tools.publish(name, private, confirmed=True)))
             return Reply(question)
         return None
+
+    def _apps(self, t: str) -> Optional[Reply]:
+        """'Install Spotify' / 'uninstall Zoom' / 'update all my apps' via winget."""
+        apps = self.tools.apps
+        if re.fullmatch(r"(?:update|upgrade) (?:all )?(?:of )?(?:my |the )?(?:apps|applications|programs|software)|check for (?:app )?updates", t):
+            if not apps.available():
+                return Reply("winget isn't available. Install App Installer from the Microsoft Store.")
+            question = "Update all your apps to the latest versions?"
+            self.pending = (question, lambda: Reply(self.tools.update_apps(confirmed=True)))
+            return Reply(question)
+        match = re.fullmatch(
+            r"(download|install|set ?up|uninstall|remove)(?: me)?(?: the| a| an)? (.+?)"
+            r"(?: app| application| program| software)?(?: for me)?(?: (?:on|from) (?:my|this|the) (?:pc|computer|laptop))?", t
+        )
+        if not match:
+            return None
+        verb, target = match.group(1), match.group(2).strip()
+        not_an_app = r"\b(video|videos|file|files|song|songs|music|pdf|image|images|photo|photos|movie|picture|this|that|it|them|page|website|update|updates)\b"
+        if len(target.split()) > 4 or re.search(not_an_app, target):
+            return None  # "download this video" etc. is a job for the agent
+        if not apps.available():
+            return Reply("winget isn't available. Install App Installer from the Microsoft Store.")
+        if verb in ("uninstall", "remove"):
+            package = apps.installed(target)
+            if package is None:
+                return Reply(f"I couldn't find {target} among your installed apps.")
+            question = f"Uninstall {package.name}?"
+            self.pending = (question, lambda: Reply(apps.uninstall(package)))
+            return Reply(question)
+        package = apps.find(target)
+        if package is None:
+            return Reply(f"I couldn't find {target} in the app catalog. Try saying: search for {target} download.")
+        question = f"Install {package.name}?"
+        self.pending = (question, lambda: Reply(apps.install(package)))
+        return Reply(question)
+
+    def _reminder(self, t: str) -> Optional[Reply]:
+        words = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "half an": 0.5}
+        number = r"(\d+(?:\.\d+)?|half an|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)"
+        unit = r"(seconds?|secs?|minutes?|mins?|hours?|hrs?)"
+        match = re.fullmatch(rf"remind me (?:in|after) {number} {unit}(?: to| that| about)? (.+)", t)
+        if match:
+            amount, unit_word, text = match.groups()
+        else:
+            match = re.fullmatch(rf"remind me (?:to |that |about )?(.+?) (?:in|after) {number} {unit}", t)
+            if not match:
+                return None
+            text, amount, unit_word = match.groups()
+        value = float(words.get(amount, amount))
+        minutes = value / 60 if unit_word.startswith(("sec",)) else value * 60 if unit_word.startswith(("hour", "hr")) else value
+        return Reply(self.tools.set_reminder(minutes, text))
 
     def _conversation(self, t: str) -> Optional[Reply]:
         if re.fullmatch(r"(no|nope|no thanks|not now)", t):

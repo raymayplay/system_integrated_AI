@@ -61,6 +61,10 @@ sites you want it to use (LinkedIn, Gmail, booking sites); it remembers those lo
 | "Open Bluetooth settings" / "Close settings" | Any Windows Settings page |
 | "Turn on dark mode" / "Brightness 40" / "Take a screenshot" | System controls |
 | "Restart my PC" | Asks "Are you sure?" first |
+| "Install Spotify" / "Download VLC" | Finds it in the Windows app catalog (winget), asks, installs in the background, tells you when done |
+| "Uninstall Zoom" / "Update all my apps" | Same, for removing and updating |
+| "Remind me in 20 minutes to call mom" | Says the reminder out loud when it's time |
+| "Remember that my email is ..." | Saved in `~/.ray/notes.txt`; the agent uses it for forms and applications |
 
 ### Agent mode examples
 
@@ -94,8 +98,8 @@ Click **HEY RAY: ON** to turn the always-on wake word off, and **VOICE REPLIES**
 | `RAY_STT` | `auto` | `auto` uses Whisper if installed, else Google; or force `whisper` / `google` |
 | `RAY_WHISPER_MODEL` | `small.en` | `base.en` is faster on slow PCs, `medium.en` is more accurate |
 | `OLLAMA_MODEL` | best for your GPU | Force a specific local model |
-| `RAY_THINK` | `0` | `1` lets local models think before answering: smarter, slower |
-| `RAY_CONTEXT` | `16384` | How much the local model can keep in mind (bigger uses more VRAM) |
+| `RAY_THINK` | `auto` | `auto` thinks only on bigger tasks; `1` always (smarter, slower); `0` never (fastest) |
+| `RAY_CONTEXT` | by GPU (32k on 16 GB) | How much the local model can keep in mind (bigger uses more VRAM) |
 | `RAY_KEEP_ALIVE` | `60m` | How long the model stays loaded on the GPU |
 | `RAY_AGENT` | `local` | `claude` uses Claude (needs `ANTHROPIC_API_KEY`) |
 | `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
@@ -178,6 +182,7 @@ ray/tools.py      everything the agents can do: apps, windows, keys, files, web,
 ray/browser.py    the browser window the agent drives (keeps your logins)
 ray/screen.py     reads and controls any app on screen (UI Automation, mouse, keyboard)
 ray/claude_code.py runs Claude Code in the background and publishes projects to GitHub
+ray/apps.py       installs, updates and removes apps with winget
 ray/brain.py      local Ollama conversation (offline fallback)
 ray/voice.py      "Hey Ray" wake word, chime, text-to-speech
 ray/ui.py         the animated interface

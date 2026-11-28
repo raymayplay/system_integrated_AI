@@ -14,11 +14,22 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from .browser import Browser, BrowserError
+from .apps import AppInstaller
 from .claude_code import CodingWorkspace
 from .screen import Screen, ScreenError
 from .system import IS_WINDOWS, System
 
 PROJECTS_DIR = Path.home() / "RayProjects"
+NOTES_PATH = Path.home() / ".ray" / "notes.txt"
+
+
+def known_facts(limit: int = 60) -> str:
+    """What the user has told Ray to remember: name, location, job details, preferences..."""
+    try:
+        lines = [l.strip() for l in NOTES_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except OSError:
+        return ""
+    return "\n".join(f"- {l}" for l in lines[-limit:])
 YES_RE = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|confirm|confirmed|please do|correct|right|absolutely)\b", re.I)
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -73,6 +84,14 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _spec("claude_code_status", "Check what Claude Code is doing or whether it has finished."),
     _spec("github_publish", "Put the current Claude Code project on GitHub: commits, creates the repo (or pushes to the existing one). "
           "The user is asked to confirm.", {"repo_name": _S, "private": {"type": "boolean"}, "description": _S}),
+    _spec("install_app", "Download and install an app from the Windows package catalog (winget), e.g. 'Spotify', 'VLC', 'Discord', "
+          "'Python', 'Visual Studio Code'. The user is asked to confirm. Runs in the background.", {"name": _S}),
+    _spec("uninstall_app", "Uninstall an app. The user is asked to confirm.", {"name": _S}),
+    _spec("update_apps", "Update all installed apps to their latest versions (background). The user is asked to confirm."),
+    _spec("remember", "Save a fact about the user for later (name, city, email, job title, skills, preferences...). "
+          "Use whenever the user tells you something worth remembering.", {"fact": _S}),
+    _spec("set_reminder", "Remind the user about something after some minutes (spoken out loud).",
+          {"minutes": {"type": "number"}, "text": _S}),
     _spec("ask_user", "Ask the user a question out loud and wait for the answer. Required before purchases, bookings, submissions, "
           "sending messages, or deleting anything, and whenever you need information only the user has.", {"question": _S}),
     _spec("browser_open", "Open a URL in Ray's browser window and return the page text and its numbered interactive elements.", {"url": _S}),
@@ -98,7 +117,8 @@ STEP_LABELS = {
     "list_windows": "Checking open windows", "focus_window": "Switching to", "type_text": "Typing", "press_keys": "Pressing",
     "find_files": "Looking for", "read_file": "Reading a file", "write_file": "Writing a file", "open_path": "Opening",
     "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "claude_code_status": "Checking on Claude Code",
-    "github_publish": "Publishing to GitHub", "ask_user": "Waiting for you",
+    "github_publish": "Publishing to GitHub", "install_app": "Finding", "uninstall_app": "Removing",
+    "update_apps": "Checking for updates", "remember": "Remembering", "set_reminder": "Setting a reminder", "ask_user": "Waiting for you",
     "browser_open": "Opening", "browser_read": "Reading the page", "browser_click": "Clicking", "browser_type": "Typing",
     "screen_read": "Looking at", "screen_click": "Clicking", "screen_type": "Typing", "screen_scroll": "Scrolling",
     "look_at_screen": "Looking at the screen", "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
@@ -188,7 +208,9 @@ class ToolBox:
     def __init__(self, system: System, quick_command: Callable[[str], str], browser: Browser, ask: Callable[[str], str],
                  screen: Screen | None = None) -> None:
         self.screen = screen or Screen()
-        self.coding = CodingWorkspace()
+        self.on_notify: Callable[[str], None] = lambda text: None  # set by the UI: show + speak
+        self.coding = CodingWorkspace(on_notify=lambda text: self.on_notify(text))
+        self.apps = AppInstaller(on_notify=lambda text: self.on_notify(text))
         self.system = system
         self.quick_command = quick_command
         self.browser = browser
@@ -239,6 +261,16 @@ class ToolBox:
             return self.publish(args["repo_name"], args.get("private", True), args.get("description", ""))
         if name == "ask_user":
             return self.ask(args["question"])
+        if name == "install_app":
+            return self.install_app(args["name"])
+        if name == "uninstall_app":
+            return self.uninstall_app(args["name"])
+        if name == "update_apps":
+            return self.update_apps()
+        if name == "remember":
+            return self.remember(args["fact"])
+        if name == "set_reminder":
+            return self.set_reminder(float(args["minutes"]), args["text"])
         if name.startswith("browser_"):
             return self._browser(name, args)
         if name.startswith("screen_") or name == "look_at_screen":
@@ -314,6 +346,51 @@ class ToolBox:
             subprocess.Popen([code, str(target)], shell=IS_WINDOWS)
             return f"Opened {target} in VS Code."
         return f"Opened {target}." if self.system._start(str(target)) else f"Could not open {target}."
+
+    # ------------------------------------------------------------ apps & memory
+    def install_app(self, name: str, confirmed: bool = False) -> str:
+        if not self.apps.available():
+            return "winget isn't available. Install 'App Installer' from the Microsoft Store."
+        package = self.apps.find(name)
+        if package is None:
+            return f"I couldn't find {name} in the app catalog. Try browser_open with its official download page."
+        if not confirmed and not self.confirm(f"Install {package.name}?"):
+            return "The user declined."
+        return self.apps.install(package)
+
+    def uninstall_app(self, name: str, confirmed: bool = False) -> str:
+        package = self.apps.installed(name) if self.apps.available() else None
+        if package is None:
+            return f"I couldn't find {name} among your installed apps."
+        if not confirmed and not self.confirm(f"Uninstall {package.name}?"):
+            return "The user declined."
+        return self.apps.uninstall(package)
+
+    def update_apps(self, confirmed: bool = False) -> str:
+        if not self.apps.available():
+            return "winget isn't available. Install 'App Installer' from the Microsoft Store."
+        pending = self.apps.updates_available()
+        if not pending:
+            return "All your apps are already up to date."
+        names = ", ".join(p.name for p in pending[:5]) + (f" and {len(pending) - 5} more" if len(pending) > 5 else "")
+        if not confirmed and not self.confirm(f"{len(pending)} apps have updates: {names}. Update them all?"):
+            return "The user declined."
+        return self.apps.upgrade_all()
+
+    def remember(self, fact: str) -> str:
+        NOTES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with NOTES_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(fact.strip() + "\n")
+        return "Saved."
+
+    def set_reminder(self, minutes: float, text: str) -> str:
+        import threading
+
+        timer = threading.Timer(max(0.0, minutes) * 60, lambda: self.on_notify(f"Reminder: {text}"))
+        timer.daemon = True
+        timer.start()
+        when = f"{minutes:g} minute{'s' if minutes != 1 else ''}"
+        return f"Okay, I'll remind you in {when}."
 
     def start_claude_code(self, task: str, folder: str = "", new_project: bool = True, confirmed: bool = False) -> str:
         target = self.coding.folder_for(task, folder, new_project)

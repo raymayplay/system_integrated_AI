@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .browser import Browser
 from .system import System
-from .tools import PROJECTS_DIR, TOOL_SPECS, ToolBox, step_label
+from .tools import PROJECTS_DIR, TOOL_SPECS, ToolBox, known_facts, step_label
 
 MODEL = os.getenv("RAY_CLAUDE_MODEL", "claude-opus-5-5")
 EFFORT = os.getenv("RAY_EFFORT", "medium")
@@ -34,6 +34,8 @@ How you act:
 - Small scripts: write_file (relative paths go into {PROJECTS_DIR}), then open_path.
 - Apps, websites, games and real projects: claude_code (runs in the background; new_project=false for follow-up changes). Publish with github_publish, check progress with claude_code_status.
 - Controlling any app on the screen: open it, screen_read it, then screen_click / screen_type by [number]; screen_read again after each change. press_keys for shortcuts, look_at_screen for pictures or when screen_read finds nothing. Finding files: find_files, read_file.
+- Installing, removing or updating apps: install_app, uninstall_app, update_apps. Reminders: set_reminder.
+- When the user tells you something about themselves, save it with remember; use the saved facts instead of asking again.
 - Anything else on the PC: run_powershell (the user approves each command).
 
 Safety rules (always follow these):
@@ -100,13 +102,14 @@ class Agent:
         if len(self.messages) > 60:  # start a fresh conversation instead of growing forever
             self.messages = []
         self.messages.append({"role": "user", "content": request})
+        facts = known_facts()
 
         for _ in range(MAX_STEPS):
             try:
                 response = self.client.beta.messages.create(
                     model=MODEL,
                     max_tokens=16000,
-                    system=SYSTEM_PROMPT,
+                    system=SYSTEM_PROMPT + (f"\n\nWhat you know about the user:\n{facts}" if facts else ""),
                     tools=TOOLS,
                     messages=self.messages,
                     output_config={"effort": EFFORT},

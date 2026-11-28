@@ -120,9 +120,8 @@ class RayApp:
 
         self.listener.start()
         self._register_global_hotkey()
-        coding = self.engine.tools.coding
-        coding.on_notify = lambda text: self.post(self.notify, text)
-        coding.on_progress = lambda text: self.post(self._coding_step, text)
+        self.engine.tools.on_notify = lambda text: self.post(self.notify, text)  # Claude Code, installs, reminders
+        self.engine.tools.coding.on_progress = lambda text: self.post(self._coding_step, text)
         self._coding_progress = ""
         agent = self.engine.agent
         if agent is not None:

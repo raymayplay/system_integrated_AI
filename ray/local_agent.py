@@ -5,6 +5,7 @@ No API key, no cost, nothing leaves your PC except the web pages it visits.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -17,11 +18,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .browser import Browser
 from .system import System
-from .tools import LOCAL_WEB_SPECS, PROJECTS_DIR, TOOL_SPECS, ToolBox, step_label
+from .tools import LOCAL_WEB_SPECS, PROJECTS_DIR, TOOL_SPECS, ToolBox, known_facts, step_label
 
 MAX_STEPS = 25
 KEEP_ALIVE = os.getenv("RAY_KEEP_ALIVE", "60m")  # keep the model loaded on the GPU between commands
-NUM_CTX = int(os.getenv("RAY_CONTEXT", "16384"))
+CONTEXT_BY_TIER = {16: 32768, 8: 16384, 0: 8192}  # bigger working memory when the GPU can hold it
 
 # Best models for tool use, in order, for how much GPU memory you have.
 # A model that fits fully in VRAM answers several times faster than one spilling into RAM.
@@ -32,21 +33,31 @@ PREFERRED = {
 }
 RECOMMENDED = {16: "qwen3:14b", 8: "qwen3:8b", 0: "qwen3:4b"}
 
-SYSTEM_PROMPT = f"""You are Ray, a fast voice assistant that controls the user's Windows PC. You act by calling tools.
+SYSTEM_PROMPT = f"""You are Ray, a capable assistant that works on the user's Windows PC for them. You get things done by calling tools, one step at a time, like a careful human assistant sitting at the computer.
+
+How to work:
+1. Understand the goal. For tasks with several steps, think of a short plan first.
+2. Act with tools. Never claim you did something you didn't do with a tool.
+3. After each action, check the result (read the page or screen again) before the next step.
+4. When the goal is done, give the final answer.
+
+Which tool for what:
+- Simple actions (open or close apps and websites, play YouTube, volume, pause, folders): quick_command.
+- Installing, removing or updating apps: install_app, uninstall_app, update_apps.
+- Facts, news, prices, weather, anything current: web_search, then read_webpage on the best result if the snippets aren't enough. Answer from what you read, not from memory.
+- Tasks on websites (booking, shopping, job applications, forms, accounts): browser_open, then browser_click / browser_type by element [number]. The browser keeps the user's logins.
+- Any app on the screen (Settings, File Explorer, Spotify, WhatsApp, Word...): open it, screen_read, then screen_click / screen_type by [number]; screen_read again after each change. press_keys for shortcuts. look_at_screen only for pictures or when screen_read finds nothing.
+- Small scripts: write_file (relative paths go in {PROJECTS_DIR}), then open_path.
+- Apps, websites, games and real projects: claude_code (works in the background; new_project=false for follow-up changes). Put it on GitHub with github_publish.
+- When the user tells you something about themselves (name, city, email, skills, preferences), save it with remember.
+- Reminders: set_reminder.
 
 Rules:
-- Your final answer is spoken aloud: one or two short sentences. No markdown, lists, links or emoji.
-- Always use a tool to do things. Never claim you did something without calling the tool.
-- Simple actions (open or close apps and websites, play YouTube, volume, pause, folders): quick_command.
-- Facts, news, prices, weather, anything current: web_search, then read_webpage on the best result if the snippets aren't enough.
-- Tasks on websites (booking, shopping, job applications, forms, accounts): browser_open, then click and type by the [number] of elements. The browser keeps the user's logins.
-- Controlling any app on the screen (Settings, File Explorer, Spotify, WhatsApp, Word...): open it, screen_read it, then screen_click / screen_type by [number]; screen_read again after each change. press_keys for shortcuts. look_at_screen only for pictures or when screen_read finds nothing.
-- Small scripts: write_file (relative paths go in {PROJECTS_DIR}), then open_path.
-- Apps, websites, games and real projects: claude_code (it works in the background; new_project=false for follow-up changes). Put it on GitHub with github_publish. Check progress with claude_code_status.
+- Your final answer is spoken aloud: one or two short, natural sentences. No markdown, lists, links or emoji.
 - Before paying, booking, submitting, sending a message or deleting anything: ask_user and wait for yes.
-- Never make up personal details. Ask with ask_user.
-- If the site needs a password, captcha or card details, ask the user to do it in the browser window.
-- If a step fails twice, stop and say what went wrong."""
+- Use the facts below instead of asking again. Never invent personal details; ask with ask_user if they're missing, then remember the answer.
+- If a site needs a password, captcha or card details, ask the user to do it in the browser window, then continue.
+- If something fails twice, try a different approach once (another site, the browser instead of search, screen_read instead of guessing); if that fails too, stop and explain."""
 
 THINKING_FAMILIES = {"qwen3": False, "deepseek-r1": False, "gpt-oss": "low", "magistral": False}
 
@@ -113,6 +124,8 @@ class LocalAgent:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
         self.model = model or os.getenv("OLLAMA_MODEL") or None
         self.vram = gpu_memory_gb()
+        self.num_ctx = int(os.getenv("RAY_CONTEXT", "0")) or CONTEXT_BY_TIER[_tier(self.vram)]
+        self._think = False
         self.messages: List[Dict[str, Any]] = []
         self._cancel = threading.Event()
         self._tools_supported = True
@@ -170,7 +183,9 @@ class LocalAgent:
             return "I can't reach Ollama. Please start Ollama and try again."
         if len(self.messages) > 40:
             self.messages = []
-        self.messages.append({"role": "user", "content": request})
+        self._think = _is_complex(request)  # think before acting on bigger tasks, answer instantly on small ones
+        now = datetime.datetime.now().strftime("%A %d %B %Y, %I:%M %p")
+        self.messages.append({"role": "user", "content": f"[{now}] {request}"})
 
         for _ in range(MAX_STEPS):
             try:
@@ -209,6 +224,10 @@ class LocalAgent:
                 return "Okay, I stopped."
         return "That was taking too many steps, so I stopped. Tell me how to continue."
 
+    def system_prompt(self) -> str:
+        facts = known_facts()
+        return SYSTEM_PROMPT + (f"\n\nWhat you know about the user:\n{facts}" if facts else "")
+
     def _trim_old_pages(self) -> None:
         """Keep only the two newest page reads in full: faster replies, and the context stays small."""
         tool_messages = [m for m in self.messages if m["role"] == "tool" and len(m["content"]) > 800]
@@ -218,16 +237,20 @@ class LocalAgent:
     def _chat(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *self.messages],
+            "messages": [{"role": "system", "content": self.system_prompt()}, *self.messages],
             "stream": False,
             "keep_alive": KEEP_ALIVE,
-            "options": {"temperature": 0.2, "num_ctx": NUM_CTX},
+            "options": {"temperature": 0.2, "num_ctx": self.num_ctx},
         }
         if self._tools_supported:
             payload["tools"] = OLLAMA_TOOLS
         family = (self.model or "").split(":")[0]
-        if family in THINKING_FAMILIES and os.getenv("RAY_THINK", "0") != "1":
-            payload["think"] = THINKING_FAMILIES[family]  # thinking off = much faster answers
+        if family in THINKING_FAMILIES:
+            think = {"1": True, "0": False}.get(os.getenv("RAY_THINK", "auto"), self._think)
+            if family == "gpt-oss":
+                payload["think"] = "medium" if think else "low"
+            else:
+                payload["think"] = bool(think)
         try:
             data = self._request("/api/chat", payload, timeout=300)
         except OllamaError as exc:
@@ -256,6 +279,17 @@ class LocalAgent:
             raise OllamaError(f"Ollama error: {detail[:200]}") from exc
         except (OSError, ValueError) as exc:
             raise OllamaError("I can't reach Ollama. Please start Ollama and try again.") from exc
+
+
+COMPLEX_RE = re.compile(
+    r"\b(book|reserve|buy|order|apply|application|fill|form|compare|research|best|cheapest|plan|find|search|and then|"
+    r"after that|summari[sz]e|write|create|build|figure out|why|how do|fix|organi[sz]e|clean up|schedule|email|message)\b",
+    re.I,
+)
+
+
+def _is_complex(request: str) -> bool:
+    return len(request.split()) > 14 or bool(COMPLEX_RE.search(request))
 
 
 def _clean(text: str) -> str:
