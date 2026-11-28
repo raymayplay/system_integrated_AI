@@ -61,6 +61,7 @@ Rules:
 - Before paying, booking, submitting, sending a message or deleting anything: ask_user and wait for yes.
 - Use the facts below instead of asking again. Never invent personal details; ask with ask_user if they're missing, then remember the answer.
 - If a site needs a password, captcha or card details, ask the user to do it in the browser window, then continue.
+- Privacy: never upload, attach, send, post or paste the user's personal files or details (documents, photos, IDs, notes, passwords, addresses, phone numbers, emails) anywhere unless the user asked for exactly that; when in doubt, ask_user first. Never put personal data or secrets into code, commits, reports or public posts.
 - If something fails twice, try a different approach once (another site, the browser instead of search, screen_read instead of guessing); if that fails too, stop and explain."""
 
 THINKING_FAMILIES = {"qwen3": False, "deepseek-r1": False, "gpt-oss": "low", "magistral": False}

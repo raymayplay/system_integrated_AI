@@ -208,6 +208,14 @@ class CodingWorkspace:
             return "You're not signed in to GitHub yet. Open a terminal and run: gh auth login."
         if not (folder / ".git").exists():
             run("git", "init", "-b", "main")
+        from . import tools
+        from .privacy import check_before_publish
+
+        problems = check_before_publish(folder, tools.NOTES_PATH)  # also adds a protective .gitignore
+        if problems:
+            listed = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+            return (f"I didn't publish, to protect your privacy: {listed}. Remove that data or add those files to "
+                    ".gitignore, then say push it again.")
         run("git", "add", "-A")
         if run("git", "diff", "--cached", "--quiet").returncode != 0:
             commit = run("git", "commit", "-m", "Update from Ray" if (folder / ".git" / "refs" / "heads" / "main").exists() else "Initial commit")

@@ -1,157 +1,200 @@
-# Ray: your desktop voice assistant
+# Ray: an AI agent for your Windows PC
 
-Ray is a voice-first assistant for your Windows PC with a futuristic, Siri-style interface.
-Say **"Hey Ray"** and it chimes, listens and answers out loud, like Alexa. Then it actually does
-what you asked: opens apps, plays YouTube, changes settings, and with **agent mode** (a local AI
-model on your GPU) it can drive your browser like Comet: book things, fill in job applications, research with
-live web search like Perplexity, and write code or hand it to Claude Code.
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](#requirements)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Runs locally](https://img.shields.io/badge/AI-runs%20on%20your%20GPU-6f42c1.svg)](#choosing-a-local-model)
 
-## Quick start
+Ray is a voice-first assistant with a futuristic, Siri-style interface that actually does things on
+your PC. Say **"Hey Ray"**, it chimes, listens and answers out loud, then gets to work: it opens and
+controls apps, drives your browser like an AI browser agent, installs software, runs background
+missions and routines, and has Claude Code build apps and publish them to GitHub.
+
+The AI runs on your own GPU through [Ollama](https://ollama.com). It's free, private, and needs no
+API key.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Update](#update)
+- [Choosing a local model](#choosing-a-local-model)
+- [What you can say](#what-you-can-say)
+- [Privacy and safety](#privacy-and-safety)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
+- [Project layout](#project-layout)
+- [Development](#development)
+
+## Features
+
+- **Voice like a smart speaker.** Always-on "Hey Ray" wake word with a chime, spoken replies, and
+  fast, accurate speech recognition (Whisper on your GPU). Ctrl+Alt+Space talks to Ray from any app.
+- **Instant PC commands.** Open and close apps, websites and folders, play YouTube ("play that
+  video", "play the second one"), media and volume keys, Windows settings, dark mode, brightness,
+  screenshots, reminders, notes.
+- **Agent mode on your GPU.** A local model that plans, uses tools, and checks its own work:
+  - **Browser agent:** books, shops, fills in forms and job applications in a real Chrome/Edge
+    window that keeps your logins, asking before anything is submitted or paid.
+  - **Screen control:** reads the buttons and fields of any app (Settings, Spotify, File Explorer...)
+    and clicks and types in it.
+  - **Web research:** searches and reads pages, Perplexity-style, and writes formatted reports.
+- **Autopilot.** Background missions ("...in the background"), daily routines ("every morning at
+  9..."), and watchers ("tell me when the price drops below...") with a live plan checklist.
+- **Hands-free coding.** "Tell Claude to make a to-do app" runs Claude Code in the background,
+  "push it to GitHub" creates the repo, with a privacy check before anything is published.
+- **App installs.** "Install Spotify", "update all my apps" via Windows' official package catalog.
+
+## Requirements
+
+- Windows 10 or 11
+- [Anaconda or Miniconda](https://www.anaconda.com/download) (Python 3.12 is installed for you)
+- [Ollama](https://ollama.com/download) for the AI
+- Recommended: an NVIDIA GPU (8 GB or more) and a microphone
+- Optional: [Claude Code](https://claude.com/claude-code) and the
+  [GitHub CLI](https://cli.github.com/) for hands-free coding
+
+## Install
+
+Open **Anaconda Prompt** and run these one at a time:
+
+```bash
+cd $HOME\Documents
+```
+
+```bash
+git clone https://github.com/raymayplay/system_integrated_AI.git
+```
+
+```bash
+cd system_integrated_AI
+```
 
 ```bash
 conda create -n ray python=3.12 -y
+```
+
+```bash
 conda activate ray
+```
+
+```bash
 pip install -r requirements.txt
 ```
 
-Then double-click **`launch_ray.cmd`** (or run `python pew.py` with the `ray` environment active).
+Download a model (see [Choosing a local model](#choosing-a-local-model)):
 
-The UI works without any packages. `requirements.txt` adds the microphone ("Hey Ray") and
-spoken replies. If `pyaudio` fails to install, try `pip install pipwin && pipwin install pyaudio`,
-or use Python 3.12, which has prebuilt wheels.
+```bash
+ollama pull qwen3:8b
+```
 
-### Agent mode (runs on your GPU)
+Start Ray:
 
-Ray's agent runs on a local AI model through [Ollama](https://ollama.com). It's free, private and
-fast on an NVIDIA GPU. Ray checks your GPU memory and picks the best model you have installed:
+```bash
+python pew.py
+```
 
-| Your GPU | Best pick (fast, fits in VRAM) | Install it |
+After the first run you can just double-click **`launch_ray.cmd`**. It remembers which Python to use.
+
+To start Ray automatically when you sign in to Windows (needed for routines to keep running):
+
+```bash
+python pew.py --install-startup
+```
+
+## Update
+
+```bash
+cd $HOME\Documents\system_integrated_AI
+```
+
+```bash
+git pull
+```
+
+```bash
+conda activate ray
+```
+
+```bash
+pip install -r requirements.txt
+```
+
+Your notes, routines and browser logins live in `~/.ray`, outside the project folder, so updating
+never touches them.
+
+## Choosing a local model
+
+Ray checks your GPU and picks the best model you've installed. It shows the model and your GPU
+memory at the top left; click it to switch.
+
+| Your GPU | Best pick | Install it |
 | --- | --- | --- |
-| 16 GB (e.g. RTX 4060 Ti 16 GB) | `qwen3:14b`, or `gpt-oss:20b` for harder tasks | `ollama pull qwen3:14b` |
-| 8 GB (e.g. RTX 4060 Ti 8 GB) | `qwen3:8b` | `ollama pull qwen3:8b` |
+| 16 GB | `gpt-oss:20b` (smartest) or `qwen3:14b` (faster) | `ollama pull gpt-oss:20b` |
+| 8 GB | `qwen3:8b` | `ollama pull qwen3:8b` |
 | No GPU | `qwen3:4b` | `ollama pull qwen3:4b` |
 
-The model name and your GPU memory appear at the top left. Click it to switch models. Ray
-loads the model onto the GPU when it starts and keeps it there for an hour, so commands don't
-wait for a reload. Check `nvidia-smi` in a terminal to see your exact GPU memory.
+Run `nvidia-smi` to see how much GPU memory you have. For "what's on my screen?" also install a
+vision model: `ollama pull qwen2.5vl:7b`.
 
-The first time Ray uses the browser it opens its own Chrome (or Edge) window. Sign in to the
-sites you want it to use (LinkedIn, Gmail, booking sites); it remembers those logins.
+Ray loads the model onto the GPU at startup and keeps it there, thinks before acting only on
+bigger tasks, and answers simple ones instantly.
 
-**Claude instead (optional):** for the hardest tasks, set `RAY_AGENT=claude` and
-`ANTHROPIC_API_KEY` to use Claude. It's more capable, but every task costs API credits.
+**Claude instead (optional):** set `RAY_AGENT=claude` and `ANTHROPIC_API_KEY` to use Claude as the
+agent. It handles the hardest tasks better, but every task costs API credits and your requests
+(including what Ray remembers about you) are sent to Anthropic.
 
+## What you can say
 
-## Talking to Ray
+Start with **"Hey Ray"**, or type in the box at the bottom.
+
+### Everyday
 
 | Say | What happens |
 | --- | --- |
-| "Hey Ray" ... *chime* ... "open Spotify" | Opens any installed app, or sites like YouTube, Gmail, Netflix |
-| "Hey Ray, play lofi hip hop" | Finds it on YouTube and plays the top video |
-| "Search YouTube for pasta recipes" | Shows the top results as cards and asks "Want me to play it?" |
-| "Play that video" / "Play the second one" / "Yes" | Plays a result from the last search |
-| "Next video" / "Pause" / "Resume" | Controls playback |
-| "Volume up" / "Volume down" / "Mute" | Controls system volume |
-| "Close Chrome" | Closes an app |
-| "Search for weather in Tokyo" | Google search |
-| "Open Downloads" | Opens a folder |
-| "Remember my locker code is 4312" / "What do you remember?" | Local notes (`~/.ray/notes.txt`) |
-| "What time is it?" / "Lock my PC" | Time, date, lock screen |
-| "Open Notepad and then play some jazz" | Several commands at once |
-| "Open Bluetooth settings" / "Close settings" | Any Windows Settings page |
-| "Turn on dark mode" / "Brightness 40" / "Take a screenshot" | System controls |
+| "Open Spotify" / "Close Chrome" / "Open Downloads" | Apps, websites and folders |
+| "Play lofi music" | Plays the top YouTube result |
+| "Search YouTube for pasta recipes" → "Play the second one" | Results as cards, then pick one |
+| "Pause" / "Next" / "Volume up" / "Mute" | Media and volume |
+| "Open Bluetooth settings" / "Turn on dark mode" / "Brightness 40" | Windows settings |
+| "What time is it?" / "Lock my PC" / "Take a screenshot" | Quick actions |
+| "Remind me in 20 minutes to call mom" | Spoken reminder |
+| "Remember that my email is ..." / "What do you remember?" | Notes Ray uses for forms |
+| "Install VLC" / "Uninstall Zoom" / "Update all my apps" | App installs (asks first) |
 | "Restart my PC" | Asks "Are you sure?" first |
-| "Install Spotify" / "Download VLC" | Finds it in the Windows app catalog (winget), asks, installs in the background, tells you when done |
-| "Uninstall Zoom" / "Update all my apps" | Same, for removing and updating |
-| "Remind me in 20 minutes to call mom" | Says the reminder out loud when it's time |
-| "Remember that my email is ..." | Saved in `~/.ray/notes.txt`; the agent uses it for forms and applications |
+| "Open Notepad and then play some jazz" | Several commands at once |
 
-### Agent mode examples
+### Agent mode
 
 | Say | What happens |
 | --- | --- |
-| "What's the weather in Mumbai this weekend?" | Live web search, spoken answer |
-| "Find Python developer jobs in Pune on LinkedIn and apply to the best one" | Opens LinkedIn in Ray's browser, fills the form, **asks before submitting** |
-| "Book a table for two at an Italian place near me tonight" | Searches, picks options, **asks before booking** |
-| "Write a Python script that renames my photos by date" | Writes it to `~/RayProjects` and opens it in VS Code |
-| "Find out why my PC is slow" | Runs PowerShell commands, **each one approved by you** |
-| "Open Notepad and write a shopping list: milk, eggs, bread" | Focuses the app and types into it |
-| "In Spotify, search for Arijit Singh and play the first song" | Reads Spotify's buttons and boxes on screen, clicks and types |
-| "Turn on Bluetooth" (with the agent) | Opens Settings and flips the switch itself |
-| "What's on my screen?" | Describes the screen (needs a vision model: `ollama pull qwen2.5vl:7b`) |
-| "Find my resume and open it" | Searches your folders and opens the file |
+| "What's the weather in Mumbai this weekend?" | Searches the web and answers |
+| "Find Python developer jobs in Pune on LinkedIn and apply to the best one" | Browser agent; asks before submitting |
+| "Book a table for two at an Italian place near me tonight" | Browser agent; asks before booking |
+| "Turn on Bluetooth" / "In Spotify, search for lo-fi and play the first song" | Controls apps on screen |
+| "Open Notepad and write a shopping list: milk, eggs, bread" | Types into any app |
+| "Find my resume and open it" | Searches your folders |
+| "What's on my screen?" | Describes the screen (needs a vision model) |
+| "Write a Python script that renames my photos by date" | Saves it in `~/RayProjects` and opens it |
 
-Ray always asks before spending money, booking, submitting, sending messages or deleting
-anything, and you sign in, solve captchas and enter card details yourself. Press **Esc** to stop
-the agent at any time.
-
-You can also type in the box at the bottom, click the mic or press **Ctrl+Alt+Space** (works from
-any app) to talk without the wake word, click a video card to play it, and press **Esc** to stop Ray talking.
-Click **HEY RAY: ON** to turn the always-on wake word off, and **VOICE REPLIES** to mute spoken answers.
-
-## Settings (environment variables)
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama runs |
-| `RAY_WAKE_WORD` | `1` | `0` starts with the wake word off |
-| `RAY_STT` | `auto` | `auto` uses Whisper if installed, else Google; or force `whisper` / `google` |
-| `RAY_WHISPER_MODEL` | `small.en` | `base.en` is faster on slow PCs, `medium.en` is more accurate |
-| `OLLAMA_MODEL` | best for your GPU | Force a specific local model |
-| `RAY_THINK` | `auto` | `auto` thinks only on bigger tasks; `1` always (smarter, slower); `0` never (fastest) |
-| `RAY_CONTEXT` | by GPU (32k on 16 GB) | How much the local model can keep in mind (bigger uses more VRAM) |
-| `RAY_KEEP_ALIVE` | `60m` | How long the model stays loaded on the GPU |
-| `RAY_AGENT` | `local` | `claude` uses Claude (needs `ANTHROPIC_API_KEY`) |
-| `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
-| `RAY_MIC` | Windows default | Microphone number from `--voice-test` |
-| `RAY_VISION_MODEL` | first installed | Vision model for "what's on my screen" |
-| `RAY_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for agent mode |
-| `RAY_EFFORT` | `medium` | `low` is faster and cheaper, `high` is more careful |
-| `RAY_BROWSER_PATH` | | Use another Chromium browser (e.g. Brave) for agent mode |
-| `RAY_VOICE` | `zira` | Part of the name of the Windows voice Ray speaks with |
-
-Speech recognition uses Whisper on your NVIDIA GPU (on the CPU if there's no GPU), which is fast
-and handles accents and app names well.
-The first time, it downloads its model (about 500 MB). If Whisper isn't installed, Ray uses
-Google's free web recognizer instead. The wake word only counts at the start of a sentence, so
-talking about Ray in the room won't trigger it.
-
-## Autopilot: missions, routines and watchers
-
-Ray doesn't just answer; it works on its own.
+### Autopilot
 
 | Say | What happens |
 | --- | --- |
-| "Research the best gaming laptops under 80k **in the background**" | A separate agent takes it on. Ray stays free, the mission shows above the input box with its progress, and when it's done Ray reads you the result and opens a formatted report |
-| "Compare the best mechanical keyboards **on your own**" | Same; several missions can run at once |
-| "What are you working on?" / "Stop the laptop mission" | Status / cancel |
-| "**Every morning at 9**, give me the weather and top news" | A saved routine that runs by itself every day |
-| "**Every weekday at 6 pm**, summarize what's new on Hacker News" | Weekdays only |
+| "Research the best gaming laptops under 80k **in the background**" | A background mission; Ray stays free, then reads you the result and opens a report |
+| "What are you working on?" / "Stop the laptop mission" | Mission status / cancel |
+| "**Every morning at 9**, give me the weather and top news" | Daily routine |
+| "**Every weekday at 6 pm**, summarize what's new on Hacker News" | Weekday routine |
 | "**Every 2 hours** check if my website is up" | Repeating check |
-| "**Tell me when** the iPhone 16 drops below 60,000 on Amazon" | A watcher: checks every 30 minutes, stays quiet until it's true, tells you, then stops |
-| "Set up my morning briefing" | Daily 9 AM briefing: weather, headlines, your notes |
-| "Show my routines" / "Stop the bitcoin watcher" | Manage them |
+| "**Tell me when** bitcoin goes above 100,000 dollars" | Watcher: quiet until it's true, then tells you and stops |
+| "Set up my morning briefing" / "Show my routines" / "Stop the bitcoin watcher" | Manage routines |
 
-For bigger tasks, the agent writes a plan first and shows it as a **live checklist** under its
-reply, ticking off each step as it goes. Reports are saved in `~/RayProjects/reports`, and
-routines in `~/.ray/routines.json`. Routines run while Ray is open: add it to Windows startup
-(below) to keep them going.
+For multi-step tasks the agent shows its plan as a live checklist that ticks off as it works.
 
-## Hands-free coding with Claude Code
+### Hands-free coding
 
-| Say | What happens |
-| --- | --- |
-| "Tell Claude to make a to-do app" | Asks once, then Claude Code builds it in `~/RayProjects/todo-app` in the background. VS Code opens so you can watch the files appear, and Ray's caption shows what Claude is doing |
-| *(when it's finished)* | Ray says "Claude Code finished todo-app..." with a short summary |
-| "Tell Claude to add dark mode" | Continues the same project and conversation |
-| "Is Claude done?" | Progress report |
-| "Push it to GitHub" / "Create a public repo called my-todo" | Asks to confirm, then commits, creates the repo, pushes, and opens it in your browser |
-| "Tell Claude to stop" | Stops Claude Code |
-
-One-time setup:
-
-1. Install [Claude Code](https://claude.com/claude-code) and run `claude` once in a terminal to sign in.
-2. Install the GitHub CLI and sign in:
+One-time setup: install [Claude Code](https://claude.com/claude-code) and run `claude` once to sign
+in, then install and sign in to the GitHub CLI:
 
 ```bash
 winget install GitHub.cli
@@ -161,52 +204,144 @@ winget install GitHub.cli
 gh auth login
 ```
 
-Claude Code runs without stopping for permission prompts, but only inside the project's own
-folder in `RayProjects`, and Ray asks you before it starts a new project and before anything
-goes to GitHub.
+| Say | What happens |
+| --- | --- |
+| "Tell Claude to make a to-do app" | Asks once, then Claude Code builds it in `~/RayProjects/todo-app` in the background; VS Code opens so you can watch |
+| *(when it's done)* | Ray tells you, with a short summary |
+| "Tell Claude to add dark mode" | Continues the same project |
+| "Is Claude done?" / "Tell Claude to stop" | Status / stop |
+| "Push it to GitHub" / "Create a public repo called my-todo" | Privacy check, then commit, create the repo (private unless you say public), push, open it |
 
-## Voice not working?
+### Shortcuts
 
-Run the voice test. It checks each piece and tells you what's wrong:
+| Key | Action |
+| --- | --- |
+| Ctrl+Alt+Space | Talk to Ray from any app |
+| Ctrl+Space or F2 | Talk (when Ray's window is focused) |
+| Enter | Send a typed command |
+| Esc | Stop Ray talking, or stop the current task |
+
+## Privacy and safety
+
+**What stays on your PC.** With the local model (the default), your voice, commands, notes and
+screen contents are processed on your own machine. Ray only goes online to load web pages, search,
+and (if Whisper isn't installed) recognize speech with Google.
+
+**Where your data lives.** Everything personal is in your user folder, never in this project, and
+is listed in `.gitignore` so it can't be committed by accident:
+
+| Path | What's in it |
+| --- | --- |
+| `~/.ray/notes.txt` | Facts you asked Ray to remember |
+| `~/.ray/routines.json` | Your routines and watchers |
+| `~/.ray/browser/` | The agent browser's logins and cookies |
+| `~/.ray/ray.log` | What Ray heard and did (for troubleshooting) |
+| `~/RayProjects/` | Code Ray or Claude Code wrote, and research reports |
+
+Delete any of these at any time. Ray creates them again, empty, when needed.
+
+**Before anything goes to GitHub,** Ray adds a protective `.gitignore` (`.env` files, keys,
+credentials, logs, its own notes) and scans every file that would be published for API keys,
+private keys, and your own email addresses and phone numbers. If it finds any, it doesn't publish
+and tells you which files to fix.
+
+**Ray always asks first** before it pays for anything, books, submits a form or application, sends
+a message, deletes files, installs or removes apps, runs a PowerShell command, starts Claude Code on
+a new project, publishes to GitHub, or restarts or shuts down your PC. You enter passwords,
+captchas and card details yourself. The agent is told never to upload or share your personal
+files or details unless you asked for exactly that.
+
+**When sharing this project:** never commit `~/.ray`, API keys or `.env` files. If you use Claude
+agent mode, keep `ANTHROPIC_API_KEY` in an environment variable, not in a file in the repo.
+
+## Settings
+
+Set these with `setx NAME value` and reopen the terminal.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OLLAMA_MODEL` | best for your GPU | Force a specific local model |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama runs |
+| `RAY_THINK` | `auto` | `auto` thinks only on bigger tasks; `1` always (smarter, slower); `0` never (fastest) |
+| `RAY_CONTEXT` | by GPU (32k on 16 GB) | How much the local model keeps in mind (more uses more VRAM) |
+| `RAY_KEEP_ALIVE` | `60m` | How long the model stays loaded on the GPU |
+| `RAY_VISION_MODEL` | first installed | Vision model for "what's on my screen" |
+| `RAY_AGENT` | `local` | `claude` uses Claude (needs `ANTHROPIC_API_KEY`) |
+| `RAY_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model when `RAY_AGENT=claude` |
+| `RAY_EFFORT` | `medium` | Claude only: `low` is faster and cheaper, `high` more careful |
+| `RAY_WAKE_WORD` | `1` | `0` starts with the wake word off |
+| `RAY_MIC` | Windows default | Microphone number from `--voice-test` |
+| `RAY_STT` | `auto` | `auto` uses Whisper if installed, else Google; or `whisper` / `google` |
+| `RAY_WHISPER_MODEL` | `small.en` | `base.en` is faster, `medium.en` more accurate |
+| `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
+| `RAY_VOICE` | `zira` | Part of the name of the Windows voice Ray speaks with |
+| `RAY_BROWSER_PATH` | your Chrome/Edge | Another Chromium browser (e.g. Brave) for the agent |
+| `RAY_OPEN_EDITOR` | `1` | `0` stops VS Code opening when Claude Code starts |
+
+## Troubleshooting
+
+**Voice doesn't respond.** Run the voice test. It checks each step and says what to fix:
 
 ```bash
 python pew.py --voice-test
 ```
 
-It lists your microphones; if Ray is using the wrong one, set `RAY_MIC` to its number
-(`setx RAY_MIC 2`, then reopen the terminal). While Ray runs, the caption briefly shows
-"Heard: ..." for everything it hears, and `~/.ray/ray.log` records it.
+It lists your microphones; if Ray uses the wrong one, set `RAY_MIC` to its number. While Ray runs,
+the caption briefly shows "Heard: ..." for everything it hears. The top right shows **VOICE OFF**
+(click it to see why) or **MIC PROBLEM** if something's wrong.
 
-## Start with Windows
+**`launch_ray.cmd` does nothing.** Run `python pew.py` once from the `ray` environment; the
+launcher then knows which Python to use.
 
-```bash
-.\.venv\Scripts\python.exe pew.py --install-startup
-```
+**"Ollama offline".** Start Ollama from the Start menu, then click the model label to retry.
 
-## Command line and tests
+**"No model".** Install one: `ollama pull qwen3:8b`.
 
-```bash
-python pew.py play lofi music
-python -m pytest tests -q
-```
+**Installs fail.** Install **App Installer** from the Microsoft Store (it provides `winget`). If
+Windows asks for permission during an install, click Yes.
+
+**Anything else.** Check `~/.ray/ray.log`.
 
 ## Project layout
 
 ```
-pew.py            entry point
-ray/commands.py   understands what you say and decides what to do
-ray/system.py     opens/closes apps, websites, media and volume keys
-ray/youtube.py    live YouTube search (no API key)
-ray/local_agent.py agent mode on your GPU (Ollama), picks the best model
-ray/agent.py      agent mode with Claude (optional)
-ray/tools.py      everything the agents can do: apps, windows, keys, files, web, browser
-ray/browser.py    the browser window the agent drives (keeps your logins)
-ray/screen.py     reads and controls any app on screen (UI Automation, mouse, keyboard)
-ray/claude_code.py runs Claude Code in the background and publishes projects to GitHub
-ray/apps.py       installs, updates and removes apps with winget
-ray/missions.py   background missions, routines, watchers and reports
-ray/agent_core.py live plans and notify_user, shared by both agents
-ray/brain.py      local Ollama conversation (offline fallback)
-ray/voice.py      "Hey Ray" wake word, chime, text-to-speech
-ray/ui.py         the animated interface
+pew.py              entry point (python pew.py)
+launch_ray.cmd      double-click launcher
+ray/
+  app.py            command line: --voice-test, --install-startup, one-off commands
+  ui.py             the animated interface
+  voice.py          wake word, Whisper speech recognition, chimes, text-to-speech
+  commands.py       instant commands, and routing bigger tasks to the agent
+  local_agent.py    agent on your GPU (Ollama), picks the best model
+  agent.py          agent with Claude (optional)
+  agent_core.py     live plans and notify_user, shared by both agents
+  tools.py          everything the agents can do
+  browser.py        the browser window the agent drives
+  screen.py         reads and controls any app on screen
+  missions.py       background missions, routines, watchers, reports
+  claude_code.py    runs Claude Code in the background, publishes to GitHub
+  privacy.py        keeps secrets and personal data out of published code
+  apps.py           installs, updates and removes apps (winget)
+  system.py         apps, settings, media keys, windows, files
+  youtube.py        live YouTube search
+  brain.py          plain Ollama chat (fallback)
+tests/              pytest suite
+```
+
+## Development
+
+Run the tests (they use fakes, so nothing on your PC is touched):
+
+```bash
+pip install pytest
+```
+
+```bash
+python -m pytest tests -q
+```
+
+Run one command without the UI:
+
+```bash
+python pew.py play lofi music
 ```

@@ -111,8 +111,8 @@ def test_memory_reaches_the_local_agent(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "NOTES_PATH", tmp_path / "notes.txt")
     monkeypatch.setattr(local_agent, "gpu_memory_gb", lambda: 16.0)
     agent = local_agent.LocalAgent(system=FakeSystem())
-    agent.toolbox.remember("My name is Moksh and I live in Pune")
-    assert "Moksh" in agent.system_prompt()
+    agent.toolbox.remember("My name is Alex and I live in Pune")
+    assert "Alex" in agent.system_prompt()
     assert agent.num_ctx == 32768  # 16 GB GPU gets the bigger context
 
 
