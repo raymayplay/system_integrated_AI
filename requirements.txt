@@ -6,9 +6,13 @@ pyaudio>=0.2.14
 pyttsx3>=2.90
 pywin32>=306; platform_system == "Windows"
 
-# Accurate speech recognition that runs on your PC (much better with accents and app names)
-faster-whisper>=1.0.0
+# Accurate speech recognition on your PC, on the NVIDIA GPU when there is one
+faster-whisper>=1.1.0
+nvidia-cublas-cu12; platform_system == "Windows"
+nvidia-cudnn-cu12==9.*; platform_system == "Windows"
 
-# Agent mode: Claude does multi-step tasks, web search, coding, and drives your browser
-anthropic>=2.0.0
+# Agent mode: drives your browser (uses your installed Chrome or Edge)
 playwright>=1.45.0
+
+# Optional: Claude as the agent instead of the local model (set RAY_AGENT=claude)
+anthropic>=2.0.0

@@ -1,6 +1,7 @@
 from types import SimpleNamespace as NS
 
-from ray.agent import Agent, _step_label
+from ray.agent import Agent
+from ray.tools import step_label
 from ray.commands import CommandEngine, find_wake_word
 
 from test_ray import FakeBrain, FakeSystem
@@ -71,7 +72,7 @@ def test_browser_tools():
         reply(text("I found the job page.")),
     )
     agent.run("find jobs")
-    assert agent.browser.opened == "linkedin.com/jobs"
+    assert agent.toolbox.browser.opened == "linkedin.com/jobs"
 
 
 def test_powershell_needs_approval():
@@ -81,13 +82,13 @@ def test_powershell_needs_approval():
         answer="no",
     )
     agent.run("delete x")
-    assert agent.questions and not hasattr(agent.system, "ran")
+    assert agent.questions and not hasattr(agent.toolbox.system, "ran")
     result = agent.client.requests[1]["messages"][-1]["content"][0]["content"]
     assert "declined" in result
 
 
 def test_write_file_goes_to_projects(tmp_path, monkeypatch):
-    monkeypatch.setattr("ray.agent.PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr("ray.tools.PROJECTS_DIR", tmp_path)
     agent = make_agent(
         reply(tool("write_file", {"path": "hello/app.py", "content": "print('hi')"}), stop="tool_use"),
         reply(text("Saved.")),
@@ -104,7 +105,7 @@ def test_refusal_and_cancel():
 
 
 def test_step_labels():
-    assert _step_label("browser_open", {"url": "https://www.linkedin.com/jobs"}) == "Opening the page linkedin.com…"
+    assert step_label("browser_open", {"url": "https://www.linkedin.com/jobs"}) == "Opening linkedin.com…"
 
 
 def engine_with(agent):

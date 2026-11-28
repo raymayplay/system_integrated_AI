@@ -1,0 +1,284 @@
+"""Everything Ray's agents can do, shared by the local (Ollama) and Claude agents."""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+import shutil
+import subprocess
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any, Callable, Dict, List
+
+from .browser import Browser, BrowserError
+from .system import IS_WINDOWS, System
+
+PROJECTS_DIR = Path.home() / "RayProjects"
+YES_RE = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|confirm|confirmed|please do|correct|right|absolutely)\b", re.I)
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
+_S = {"type": "string"}
+_ELEMENT = {"type": "integer", "description": "The [number] of the element from the latest page read."}
+
+
+def _spec(name: str, description: str, properties: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    properties = properties or {}
+    return {
+        "name": name,
+        "description": description,
+        "input_schema": {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False},
+    }
+
+
+# Tools both agents get. The Claude agent adds Anthropic's own web search;
+# the local agent adds web_search / read_webpage below.
+TOOL_SPECS: List[Dict[str, Any]] = [
+    _spec("quick_command", "Run one of Ray's built-in PC commands, written as the user would say it, e.g. 'open spotify', "
+          "'close chrome', 'play lofi beats on youtube', 'search youtube for pasta recipes', 'volume up', 'pause', 'open downloads'.",
+          {"command": _S}),
+    _spec("open_settings", "Open a Windows Settings page, e.g. 'bluetooth', 'wifi', 'display', 'sound', 'windows update'. '' opens Settings home.",
+          {"page": _S}),
+    _spec("set_dark_mode", "Switch Windows between dark mode (true) and light mode (false).", {"dark": {"type": "boolean"}}),
+    _spec("set_brightness", "Set the screen brightness from 0 to 100 (laptop screens).", {"percent": {"type": "integer"}}),
+    _spec("list_windows", "List the titles of the app windows open on the PC."),
+    _spec("focus_window", "Bring an open app window to the front by (part of) its title, e.g. 'Notepad', 'Visual Studio Code'.", {"title": _S}),
+    _spec("type_text", "Type text into the app window that is currently in front (use focus_window first).", {"text": _S}),
+    _spec("press_keys", "Press a key or shortcut in the app in front, e.g. 'enter', 'ctrl+s', 'ctrl+shift+t', 'alt+tab', 'win+d'.", {"keys": _S}),
+    _spec("find_files", "Find files by name in the user's Desktop, Documents, Downloads, Pictures, Music, Videos and RayProjects.", {"name": _S}),
+    _spec("read_file", "Read a text file (code, notes, csv...) and return its content.", {"path": _S}),
+    _spec("write_file", f"Create or overwrite a text file (code, notes, documents). Relative paths are saved in {PROJECTS_DIR}. Returns the full path.",
+          {"path": _S, "content": _S}),
+    _spec("open_path", "Open a file or folder with its default app (or VS Code for code files).", {"path": _S}),
+    _spec("run_powershell", "Run a PowerShell command on the user's PC and return its output. The user approves each command, so explain why in 'reason'.",
+          {"command": _S, "reason": _S}),
+    _spec("claude_code", "Hand a software-building task to Claude Code in a new terminal window. 'folder' can be '' for a new folder in RayProjects.",
+          {"task": _S, "folder": _S}),
+    _spec("ask_user", "Ask the user a question out loud and wait for the answer. Required before purchases, bookings, submissions, "
+          "sending messages, or deleting anything, and whenever you need information only the user has.", {"question": _S}),
+    _spec("browser_open", "Open a URL in Ray's browser window and return the page text and its numbered interactive elements.", {"url": _S}),
+    _spec("browser_read", "Read the current browser page again: text plus numbered interactive elements."),
+    _spec("browser_click", "Click an element on the current page by its number.", {"element": _ELEMENT}),
+    _spec("browser_type", "Type text into an input on the current page. Set submit to true to press Enter afterwards.",
+          {"element": _ELEMENT, "text": _S, "submit": {"type": "boolean"}}),
+    _spec("browser_select", "Choose an option in a dropdown by its visible text.", {"element": _ELEMENT, "option": _S}),
+    _spec("browser_press", "Press a key in the browser, e.g. 'Enter', 'Escape', 'Tab', 'PageDown'.", {"key": _S}),
+    _spec("browser_scroll", "Scroll the current page up or down.", {"direction": {"type": "string", "enum": ["up", "down"]}}),
+    _spec("browser_back", "Go back to the previous page."),
+]
+
+LOCAL_WEB_SPECS: List[Dict[str, Any]] = [
+    _spec("web_search", "Search the web and get the top results (title, link, snippet). Use for facts, news, prices, weather, anything current.",
+          {"query": _S}),
+    _spec("read_webpage", "Fetch a web page and return its readable text, to answer from a search result.", {"url": _S}),
+]
+
+STEP_LABELS = {
+    "web_search": "Searching the web", "read_webpage": "Reading", "quick_command": "Running a command",
+    "open_settings": "Opening Settings", "set_dark_mode": "Changing the theme", "set_brightness": "Adjusting brightness",
+    "list_windows": "Checking open windows", "focus_window": "Switching to", "type_text": "Typing", "press_keys": "Pressing",
+    "find_files": "Looking for", "read_file": "Reading a file", "write_file": "Writing a file", "open_path": "Opening",
+    "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "ask_user": "Waiting for you",
+    "browser_open": "Opening", "browser_read": "Reading the page", "browser_click": "Clicking", "browser_type": "Typing",
+    "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
+}
+
+
+def step_label(name: str, args: Dict[str, Any]) -> str:
+    label = STEP_LABELS.get(name, "Working")
+    detail = args.get("url") or args.get("query") or args.get("title") or args.get("name") or args.get("keys") or ""
+    if name in ("browser_open", "read_webpage"):
+        detail = re.sub(r"^https?://(www\.)?", "", str(detail)).split("/")[0]
+    return f"{label} {detail}".strip() + "…"
+
+
+# --------------------------------------------------------------------- web
+class _TextExtractor(HTMLParser):
+    _SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: List[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP:
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in self._SKIP and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip and data.strip():
+            self.parts.append(data.strip())
+
+
+def _fetch(url: str, data: bytes | None = None, timeout: float = 10) -> str:
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def parse_search_results(page: str, limit: int = 6) -> List[Dict[str, str]]:
+    results = []
+    blocks = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<a[^>]+class="result__a"|$)', page, re.S)
+    for href, title, rest in blocks:
+        link = href
+        target = re.search(r"uddg=([^&]+)", href)
+        if target:
+            link = urllib.parse.unquote(target.group(1))
+        if "duckduckgo.com/y.js" in link:  # ads
+            continue
+        snippet = re.search(r'class="result__snippet"[^>]*>(.*?)</a>', rest, re.S)
+        clean = lambda s: html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+        results.append({"title": clean(title), "url": link, "snippet": clean(snippet.group(1)) if snippet else ""})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def web_search(query: str) -> str:
+    try:
+        page = _fetch("https://html.duckduckgo.com/html/", data=urllib.parse.urlencode({"q": query}).encode())
+    except Exception as exc:
+        return f"Error: search failed ({exc}). Try browser_open with https://www.google.com/search?q=..."
+    results = parse_search_results(page)
+    if not results:
+        return "No results. Try different words, or browser_open a Google search."
+    return "\n\n".join(f"{i + 1}. {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(results))
+
+
+def read_webpage(url: str, limit: int = 6000) -> str:
+    if not url.startswith("http"):
+        url = "https://" + url
+    try:
+        page = _fetch(url, timeout=12)
+    except Exception as exc:
+        return f"Error: could not load the page ({exc}). Try browser_open instead."
+    extractor = _TextExtractor()
+    extractor.feed(page)
+    text = " ".join(extractor.parts)
+    return text[:limit] + (" ...[truncated]" if len(text) > limit else "")
+
+
+# ------------------------------------------------------------------- toolbox
+class ToolBox:
+    def __init__(self, system: System, quick_command: Callable[[str], str], browser: Browser, ask: Callable[[str], str]) -> None:
+        self.system = system
+        self.quick_command = quick_command
+        self.browser = browser
+        self.ask = ask
+
+    def confirm(self, question: str) -> bool:
+        return bool(YES_RE.search(self.ask(question)))
+
+    def run(self, name: str, args: Dict[str, Any]) -> str:
+        s = self.system
+        if name == "quick_command":
+            return self.quick_command(args["command"])
+        if name == "web_search":
+            return web_search(args["query"])
+        if name == "read_webpage":
+            return read_webpage(args["url"])
+        if name == "open_settings":
+            return "Opened Settings." if s.open_settings(args["page"]) else "Could not open Settings."
+        if name == "set_dark_mode":
+            return ("Dark" if args["dark"] else "Light") + " mode is on." if s.set_dark_mode(bool(args["dark"])) else "Could not change the theme."
+        if name == "set_brightness":
+            return f"Brightness set to {args['percent']}%." if s.set_brightness(args["percent"]) else "This screen doesn't support brightness control."
+        if name == "list_windows":
+            return "\n".join(s.list_windows()) or "No app windows are open."
+        if name == "focus_window":
+            return f"'{args['title']}' is in front." if s.focus_window(args["title"]) else f"No open window matches '{args['title']}'."
+        if name == "type_text":
+            return "Typed it." if s.send_keys(args["text"]) else "Could not type."
+        if name == "press_keys":
+            return f"Pressed {args['keys']}." if s.hotkey(args["keys"]) else f"Could not press {args['keys']}."
+        if name == "find_files":
+            return "\n".join(s.find_files(args["name"])) or "No files found with that name."
+        if name == "read_file":
+            return self._read_file(args["path"])
+        if name == "write_file":
+            return self._write_file(args["path"], args["content"])
+        if name == "open_path":
+            return self._open_path(args["path"])
+        if name == "run_powershell":
+            if not self.confirm(f"Can I run this command? {args['reason']}"):
+                return "The user declined. Do not run it."
+            return s.powershell(args["command"])
+        if name == "claude_code":
+            return self._claude_code(args["task"], args["folder"])
+        if name == "ask_user":
+            return self.ask(args["question"])
+        if name.startswith("browser_"):
+            return self._browser(name, args)
+        return f"Error: unknown tool {name}"
+
+    def _browser(self, name: str, args: Dict[str, Any]) -> str:
+        b = self.browser
+        if not b.available():
+            return "Browser control isn't installed. Tell the user to run: pip install playwright"
+        try:
+            if name == "browser_open":
+                return b.open(args["url"])
+            if name == "browser_read":
+                return b.read()
+            if name == "browser_click":
+                return b.click(args["element"])
+            if name == "browser_type":
+                return b.type(args["element"], args["text"], args["submit"])
+            if name == "browser_select":
+                return b.select(args["element"], args["option"])
+            if name == "browser_press":
+                return b.press(args["key"])
+            if name == "browser_scroll":
+                return b.scroll(args["direction"])
+            if name == "browser_back":
+                return b.back()
+        except BrowserError as exc:
+            return f"Error: {exc}"
+        return f"Error: unknown tool {name}"
+
+    def resolve(self, path: str) -> Path:
+        p = Path(os.path.expandvars(path)).expanduser()
+        return p if p.is_absolute() else PROJECTS_DIR / p
+
+    def _read_file(self, path: str) -> str:
+        target = self.resolve(path)
+        if not target.is_file():
+            return f"Error: {target} doesn't exist."
+        text = target.read_text(encoding="utf-8", errors="replace")
+        return text[:12000] + ("\n...[truncated]" if len(text) > 12000 else "")
+
+    def _write_file(self, path: str, content: str) -> str:
+        target = self.resolve(path)
+        inside = PROJECTS_DIR.resolve() in target.resolve().parents
+        if not inside and not self.confirm(f"Can I save a file at {target}?"):
+            return "The user declined. Save it inside RayProjects instead."
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return f"Saved {target}"
+
+    def _open_path(self, path: str) -> str:
+        target = self.resolve(path)
+        code = shutil.which("code")
+        if code and target.suffix.lower() in {".py", ".js", ".ts", ".html", ".css", ".json", ".java", ".cpp", ".c", ".md", ".txt", ""}:
+            subprocess.Popen([code, str(target)], shell=IS_WINDOWS)
+            return f"Opened {target} in VS Code."
+        return f"Opened {target}." if self.system._start(str(target)) else f"Could not open {target}."
+
+    def _claude_code(self, task: str, folder: str) -> str:
+        if not shutil.which("claude"):
+            return "Claude Code isn't installed. Tell the user to install it from claude.com/claude-code."
+        target = self.resolve(folder) if folder else PROJECTS_DIR / re.sub(r"[^a-z0-9]+", "-", task.lower())[:40].strip("-")
+        target.mkdir(parents=True, exist_ok=True)
+        (target / ".ray-task.txt").write_text(task, encoding="utf-8")
+        if IS_WINDOWS:
+            script = f"Set-Location '{target}'; claude (Get-Content -Raw '.ray-task.txt')"
+            subprocess.Popen(["cmd", "/c", "start", "Claude Code", "powershell", "-NoExit", "-Command", script])
+        else:
+            subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-lc", f"cd '{target}' && claude \"$(cat .ray-task.txt)\""])
+        return f"Claude Code is now working on it in a new terminal, in {target}."

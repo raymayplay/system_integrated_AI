@@ -1,0 +1,277 @@
+"""Ray's local agent: an Ollama model on your own GPU that controls your PC and browser.
+
+No API key, no cost, nothing leaves your PC except the web pages it visits.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from typing import Any, Callable, Dict, List, Optional
+
+from .browser import Browser
+from .system import System
+from .tools import LOCAL_WEB_SPECS, PROJECTS_DIR, TOOL_SPECS, ToolBox, step_label
+
+MAX_STEPS = 25
+KEEP_ALIVE = os.getenv("RAY_KEEP_ALIVE", "60m")  # keep the model loaded on the GPU between commands
+NUM_CTX = int(os.getenv("RAY_CONTEXT", "16384"))
+
+# Best models for tool use, in order, for how much GPU memory you have.
+# A model that fits fully in VRAM answers several times faster than one spilling into RAM.
+PREFERRED = {
+    16: ["gpt-oss:20b", "qwen3:14b", "qwen3:30b", "mistral-small3.2", "qwen2.5:14b", "qwen3:8b", "llama3.1:8b", "qwen2.5:7b", "qwen3:4b", "qwen2.5:3b", "llama3.2"],
+    8: ["qwen3:8b", "qwen3:30b", "gpt-oss:20b", "llama3.1:8b", "qwen2.5:7b", "qwen3:14b", "qwen3:4b", "qwen2.5:3b", "llama3.2"],
+    0: ["qwen3:4b", "qwen3:8b", "qwen2.5:3b", "llama3.2", "qwen2.5:7b"],
+}
+RECOMMENDED = {16: "qwen3:14b", 8: "qwen3:8b", 0: "qwen3:4b"}
+
+SYSTEM_PROMPT = f"""You are Ray, a fast voice assistant that controls the user's Windows PC. You act by calling tools.
+
+Rules:
+- Your final answer is spoken aloud: one or two short sentences. No markdown, lists, links or emoji.
+- Always use a tool to do things. Never claim you did something without calling the tool.
+- Simple actions (open or close apps and websites, play YouTube, volume, pause, folders): quick_command.
+- Facts, news, prices, weather, anything current: web_search, then read_webpage on the best result if the snippets aren't enough.
+- Tasks on websites (booking, shopping, job applications, forms, accounts): browser_open, then click and type by the [number] of elements. The browser keeps the user's logins.
+- Controlling other apps: focus_window, then type_text or press_keys.
+- Code: write_file (relative paths go in {PROJECTS_DIR}), then open_path. Big software projects: claude_code.
+- Before paying, booking, submitting, sending a message or deleting anything: ask_user and wait for yes.
+- Never make up personal details. Ask with ask_user.
+- If the site needs a password, captcha or card details, ask the user to do it in the browser window.
+- If a step fails twice, stop and say what went wrong."""
+
+THINKING_FAMILIES = {"qwen3": False, "deepseek-r1": False, "gpt-oss": "low", "magistral": False}
+
+
+def gpu_memory_gb() -> Optional[float]:
+    """Total memory of the biggest NVIDIA GPU, or None."""
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+        return max(float(v) for v in out.split()) / 1024
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _tier(vram: Optional[float]) -> int:
+    if vram is None:
+        return 0
+    return 16 if vram >= 15 else 8 if vram >= 7 else 0
+
+
+def _matches(installed: str, wanted: str) -> bool:
+    name, _, tag = installed.partition(":")
+    w_name, _, w_tag = wanted.partition(":")
+    return name == w_name and (not w_tag or tag.startswith(w_tag))
+
+
+def pick_best_model(installed: List[str], vram: Optional[float]) -> Optional[str]:
+    for wanted in PREFERRED[_tier(vram)]:
+        for name in installed:
+            if _matches(name, wanted):
+                return name
+    return installed[0] if installed else None
+
+
+def recommended_model(vram: Optional[float]) -> str:
+    return RECOMMENDED[_tier(vram)]
+
+
+def _to_ollama(spec: Dict[str, Any]) -> Dict[str, Any]:
+    return {"type": "function", "function": {"name": spec["name"], "description": spec["description"], "parameters": spec["input_schema"]}}
+
+
+OLLAMA_TOOLS = [_to_ollama(s) for s in TOOL_SPECS + LOCAL_WEB_SPECS]
+TOOL_NAMES = {t["function"]["name"] for t in OLLAMA_TOOLS}
+
+
+class OllamaError(RuntimeError):
+    pass
+
+
+class LocalAgent:
+    def __init__(
+        self,
+        system: Optional[System] = None,
+        quick_command: Callable[[str], str] = lambda command: "Quick commands are unavailable.",
+        browser: Optional[Browser] = None,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> None:
+        self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
+        self.model = model or os.getenv("OLLAMA_MODEL") or None
+        self.vram = gpu_memory_gb()
+        self.messages: List[Dict[str, Any]] = []
+        self._cancel = threading.Event()
+        self._tools_supported = True
+        self.ask_user: Callable[[str], str] = lambda question: "(no user available to answer)"
+        self.on_step: Callable[[str], None] = lambda text: None
+        self.on_start: Callable[[], None] = lambda: None
+        self.toolbox = ToolBox(system or System(), quick_command, browser or Browser(), lambda q: self.ask_user(q))
+
+    label = "Local AI"
+
+    # ------------------------------------------------------------------ models
+    def list_models(self) -> List[str]:
+        data = self._request("/api/tags", None, timeout=4)
+        return [m["name"] for m in data.get("models", []) if isinstance(m, dict) and isinstance(m.get("name"), str)]
+
+    def choose_model(self) -> Optional[str]:
+        """Use OLLAMA_MODEL if set, otherwise the best installed model for this GPU."""
+        installed = self.list_models()
+        if self.model and any(self.model == m or _matches(m, self.model) for m in installed):
+            return self.model
+        self.model = pick_best_model(installed, self.vram)
+        return self.model
+
+    def set_model(self, name: str) -> None:
+        self.model = name
+        self._tools_supported = True
+        self.messages = []
+        self.warm_up()
+
+    def warm_up(self) -> None:
+        """Load the model onto the GPU now, so the first command is fast."""
+        if not self.model:
+            return
+        model = self.model
+
+        def load() -> None:
+            try:
+                self._request("/api/generate", {"model": model, "keep_alive": KEEP_ALIVE}, timeout=180)
+            except Exception:
+                pass
+
+        threading.Thread(target=load, daemon=True).start()
+
+    # -------------------------------------------------------------------- loop
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self, request: str) -> str:
+        self._cancel.clear()
+        self.on_start()
+        try:
+            if not self.model and not self.choose_model():
+                return "No local AI model is installed. Run: ollama pull " + recommended_model(self.vram)
+        except OllamaError:
+            return "I can't reach Ollama. Please start Ollama and try again."
+        if len(self.messages) > 40:
+            self.messages = []
+        self.messages.append({"role": "user", "content": request})
+
+        for _ in range(MAX_STEPS):
+            try:
+                message = self._chat()
+            except OllamaError as exc:
+                self.messages = []
+                return str(exc)
+
+            calls = message.get("tool_calls") or _calls_from_text(message.get("content", ""))
+            self.messages.append({"role": "assistant", "content": message.get("content", ""), **({"tool_calls": calls} if calls else {})})
+            if not calls:
+                return _clean(message.get("content", "")) or "Done."
+
+            for call in calls:
+                function = call.get("function", {})
+                name = function.get("name", "")
+                args = function.get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        args = {}
+                if self._cancel.is_set():
+                    output = "Cancelled by the user."
+                else:
+                    self.on_step(step_label(name, args))
+                    try:
+                        output = self.toolbox.run(name, args)
+                    except KeyError as exc:
+                        output = f"Error: missing argument {exc} for {name}."
+                    except Exception as exc:
+                        output = f"Error: {exc}"
+                self.messages.append({"role": "tool", "tool_name": name, "content": output})
+            self._trim_old_pages()
+            if self._cancel.is_set():
+                return "Okay, I stopped."
+        return "That was taking too many steps, so I stopped. Tell me how to continue."
+
+    def _trim_old_pages(self) -> None:
+        """Keep only the two newest page reads in full: faster replies, and the context stays small."""
+        tool_messages = [m for m in self.messages if m["role"] == "tool" and len(m["content"]) > 800]
+        for message in tool_messages[:-2]:
+            message["content"] = message["content"][:400] + " ...[older page content removed]"
+
+    def _chat(self) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *self.messages],
+            "stream": False,
+            "keep_alive": KEEP_ALIVE,
+            "options": {"temperature": 0.2, "num_ctx": NUM_CTX},
+        }
+        if self._tools_supported:
+            payload["tools"] = OLLAMA_TOOLS
+        family = (self.model or "").split(":")[0]
+        if family in THINKING_FAMILIES and os.getenv("RAY_THINK", "0") != "1":
+            payload["think"] = THINKING_FAMILIES[family]  # thinking off = much faster answers
+        try:
+            data = self._request("/api/chat", payload, timeout=300)
+        except OllamaError as exc:
+            text = str(exc).lower()
+            if "does not support tools" in text and self._tools_supported:
+                self._tools_supported = False  # chat-only model: answer without tools
+                return self._chat()
+            if "think" in text and "think" in payload:
+                THINKING_FAMILIES.pop(family, None)
+                return self._chat()
+            raise
+        return data.get("message", {})
+
+    def _request(self, path: str, payload: Optional[Dict[str, Any]], timeout: float) -> Dict[str, Any]:
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(
+            self.base_url + path, data=data, headers={"Content-Type": "application/json"}, method="POST" if data else "GET"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 404 and "not found" in detail:
+                raise OllamaError(f"The model {self.model} isn't installed. Run: ollama pull {self.model}") from exc
+            raise OllamaError(f"Ollama error: {detail[:200]}") from exc
+        except (OSError, ValueError) as exc:
+            raise OllamaError("I can't reach Ollama. Please start Ollama and try again.") from exc
+
+
+def _clean(text: str) -> str:
+    text = re.sub(r"(?s)<think>.*?</think>", "", text)
+    text = re.sub(r"[*_`#]+", "", text)
+    return text.strip()
+
+
+def _calls_from_text(text: str) -> List[Dict[str, Any]]:
+    """Some small models write the tool call as JSON text instead of using the tool API."""
+    match = re.search(r"\{.*\}", text or "", re.S)
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return []
+    if isinstance(data, dict) and data.get("name") in TOOL_NAMES:
+        return [{"function": {"name": data["name"], "arguments": data.get("arguments") or data.get("parameters") or {}}}]
+    return []

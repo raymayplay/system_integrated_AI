@@ -306,9 +306,100 @@ class System:
         output = (result.stdout + ("\n" + result.stderr if result.stderr else "")).strip()
         return output[:4000] or f"(finished with exit code {result.returncode})"
 
+    # ----- windows & keyboard -----------------------------------------------
+    def list_windows(self) -> list[str]:
+        if not IS_WINDOWS:
+            return []
+        out = self.powershell("Get-Process | Where-Object {$_.MainWindowTitle} | ForEach-Object {$_.MainWindowTitle}")
+        return [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("(finished")]
+
+    def focus_window(self, title: str) -> bool:
+        if not IS_WINDOWS:
+            return False
+        match = next((w for w in self.list_windows() if title.lower() in w.lower()), title)
+        safe = match.replace("'", "''")
+        out = self.powershell(f"(New-Object -ComObject WScript.Shell).AppActivate('{safe}')")
+        return "True" in out
+
+    def send_keys(self, text: str) -> bool:
+        if not IS_WINDOWS:
+            return False
+        keys = escape_sendkeys(text).replace("'", "''")
+        out = self.powershell(f"(New-Object -ComObject WScript.Shell).SendKeys('{keys}')")
+        return "error" not in out.lower() and "exception" not in out.lower()
+
+    def hotkey(self, combo: str) -> bool:
+        if not IS_WINDOWS:
+            return False
+        combo = combo.lower().replace(" ", "")
+        if combo.startswith("win+"):  # SendKeys has no Windows key: press it with keybd_event
+            import ctypes
+
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            key = combo[4:]
+            vk = ord(key.upper()) if len(key) == 1 else {"tab": 0x09, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27}.get(key)
+            if vk is None:
+                return False
+            user32.keybd_event(0x5B, 0, 0, 0)
+            user32.keybd_event(vk, 0, 0, 0)
+            user32.keybd_event(vk, 0, 2, 0)
+            user32.keybd_event(0x5B, 0, 2, 0)
+            return True
+        keys = hotkey_to_sendkeys(combo).replace("'", "''")
+        out = self.powershell(f"(New-Object -ComObject WScript.Shell).SendKeys('{keys}')")
+        return "exception" not in out.lower()
+
+    # ----- files ------------------------------------------------------------
+    def find_files(self, name: str, limit: int = 30) -> list[str]:
+        roots = [Path.home() / d for d in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "RayProjects", "OneDrive")]
+        needle = name.lower()
+        found: list[str] = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"node_modules", "__pycache__", ".git", "venv", ".venv"}]
+                for filename in filenames:
+                    if needle in filename.lower():
+                        found.append(str(Path(dirpath) / filename))
+                        if len(found) >= limit:
+                            return found
+        return found
+
     def lock(self) -> bool:
         if IS_WINDOWS:
             import ctypes
 
             return bool(ctypes.windll.user32.LockWorkStation())  # type: ignore[attr-defined]
         return subprocess.call(["loginctl", "lock-session"]) == 0
+
+
+_SENDKEYS_SPECIAL = set("+^%~(){}[]")
+_KEY_NAMES = {
+    "enter": "{ENTER}", "return": "{ENTER}", "tab": "{TAB}", "esc": "{ESC}", "escape": "{ESC}", "space": " ",
+    "backspace": "{BACKSPACE}", "delete": "{DELETE}", "del": "{DELETE}", "up": "{UP}", "down": "{DOWN}",
+    "left": "{LEFT}", "right": "{RIGHT}", "home": "{HOME}", "end": "{END}", "pageup": "{PGUP}", "pagedown": "{PGDN}",
+    **{f"f{i}": f"{{F{i}}}" for i in range(1, 13)},
+}
+_MODIFIERS = {"ctrl": "^", "control": "^", "alt": "%", "shift": "+"}
+
+
+def escape_sendkeys(text: str) -> str:
+    """Make literal text safe for WScript SendKeys (which treats + ^ % ~ ( ) { } [ ] as commands)."""
+    out = []
+    for ch in text:
+        if ch in _SENDKEYS_SPECIAL:
+            out.append("{" + ch + "}")
+        elif ch == "\n":
+            out.append("{ENTER}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def hotkey_to_sendkeys(combo: str) -> str:
+    """'ctrl+shift+t' -> '^+t', 'alt+f4' -> '%{F4}', 'enter' -> '{ENTER}'."""
+    parts = [p for p in combo.lower().replace(" ", "").split("+") if p]
+    prefix = "".join(_MODIFIERS[p] for p in parts[:-1] if p in _MODIFIERS)
+    key = parts[-1] if parts else ""
+    return prefix + _KEY_NAMES.get(key, escape_sendkeys(key))

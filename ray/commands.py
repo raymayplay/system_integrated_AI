@@ -8,6 +8,7 @@ go to the Claude agent, and the local Ollama model is the offline fallback.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import random
 import re
 from dataclasses import dataclass, field
@@ -94,6 +95,16 @@ def clean(text: str) -> str:
     return text.strip(" .!?,")
 
 
+def make_agent(system: System, quick_command: Callable[[str], str]):
+    """Local AI on your GPU by default. RAY_AGENT=claude uses Claude (needs ANTHROPIC_API_KEY)."""
+    from . import agent as claude_agent
+    from .local_agent import LocalAgent
+
+    if os.getenv("RAY_AGENT", "local").lower() == "claude" and claude_agent.configured():
+        return claude_agent.Agent(system, quick_command)
+    return LocalAgent(system, quick_command)
+
+
 class CommandEngine:
     def __init__(
         self,
@@ -111,9 +122,7 @@ class CommandEngine:
         self.video_index: Optional[int] = None  # which result is playing
         self.pending: Optional[tuple[str, Callable[[], Reply]]] = None  # action waiting for "yes"
         if agent == "auto":
-            from . import agent as agent_module
-
-            agent = agent_module.Agent(self.system, self._quick_command) if agent_module.configured() else None
+            agent = make_agent(self.system, self._quick_command)
         self.agent = agent
 
     def _quick_command(self, command: str) -> str:

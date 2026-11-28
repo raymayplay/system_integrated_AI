@@ -469,8 +469,14 @@ class RayApp:
 
     # ------------------------------------------------------------------ agent
     def _agent_started(self) -> None:
-        if self.speak_replies and self.speaker.available:
-            self.speaker.say("On it.")
+        started = time.monotonic()
+        self._agent_started_at = started
+
+        def still_working() -> None:  # only say "On it" for tasks that take a while
+            if self._busy and getattr(self, "_agent_started_at", None) == started and self.speak_replies and self.speaker.available:
+                self.speaker.say("On it.")
+
+        self.root.after(1500, still_working)
 
     def _set_step(self, text: str) -> None:
         self._step = text
@@ -499,44 +505,67 @@ class RayApp:
         self._question = None
 
     # ----------------------------------------------------------------- models
+    def _local(self):
+        agent = self.engine.agent
+        return agent if agent is not None and hasattr(agent, "set_model") else None
+
     def _load_models(self) -> None:
         def work() -> None:
+            local = self._local()
             try:
-                models = self.engine.brain.list_models()
+                if local is not None:
+                    models = local.list_models()
+                    if local.choose_model():
+                        local.warm_up()  # load it onto the GPU now so the first command is fast
+                else:
+                    models = self.engine.brain.list_models()
             except Exception:
                 models = None
             self.post(self._models_loaded, models)
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _current_model(self) -> Optional[str]:
+        local = self._local()
+        return local.model if local is not None else self.engine.brain.model
+
     def _models_loaded(self, models: Optional[List[str]]) -> None:
-        if self.engine.agent is not None:
-            self._models = models or []
+        self._models = models or []
+        if self.engine.agent is not None and self._local() is None:
             self.canvas.itemconfig(self.model_label, text="\u25cf Claude agent ready", fill=GREEN)
             return
-        self._models = models or []
-        brain = self.engine.brain
         if models is None:
-            self.canvas.itemconfig(self.model_label, text="● Ollama offline · click to retry", fill=RED)
+            self.canvas.itemconfig(self.model_label, text="\u25cf Ollama offline \u00b7 click to retry", fill=RED)
             return
-        if models and brain.model not in models:
-            brain.model = models[0]
-        label = brain.model if models else "no models installed"
-        self.canvas.itemconfig(self.model_label, text=f"● {label}  ▾", fill=GREEN if models else RED)
+        local = self._local()
+        if not models:
+            from .local_agent import recommended_model
+
+            tip = recommended_model(local.vram if local else None)
+            self.canvas.itemconfig(self.model_label, text=f"\u25cf no model \u00b7 run: ollama pull {tip}", fill=RED)
+            return
+        if local is None and self.engine.brain.model not in models:
+            self.engine.brain.model = models[0]
+        gpu = f"  \u00b7  GPU {local.vram:.0f} GB" if local is not None and local.vram else ""
+        self.canvas.itemconfig(self.model_label, text=f"\u25cf {self._current_model()}{gpu}  \u25be", fill=GREEN)
 
     def _model_menu(self) -> None:
-        if self.engine.agent is not None:
+        if self.engine.agent is not None and self._local() is None:
             return
         if not getattr(self, "_models", None):
-            self.canvas.itemconfig(self.model_label, text="● connecting…", fill=MUTED)
+            self.canvas.itemconfig(self.model_label, text="\u25cf connecting\u2026", fill=MUTED)
             self._load_models()
             return
         menu = tk.Menu(self.root, tearoff=0, bg=PILL, fg=TEXT, activebackground="#26306e", activeforeground=TEXT, bd=0)
+        current = self._current_model()
         for name in self._models:
-            menu.add_command(label=("✓ " if name == self.engine.brain.model else "   ") + name,
-                             command=lambda n=name: self._pick_model(n))
+            menu.add_command(label=("\u2713 " if name == current else "   ") + name, command=lambda n=name: self._pick_model(n))
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def _pick_model(self, name: str) -> None:
-        self.engine.brain.model = name
+        local = self._local()
+        if local is not None:
+            local.set_model(name)  # also preloads it onto the GPU
+        else:
+            self.engine.brain.model = name
         self._models_loaded(self._models)

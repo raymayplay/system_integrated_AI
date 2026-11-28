@@ -19,28 +19,27 @@ The UI works without any packages. `requirements.txt` adds the microphone ("Hey 
 spoken replies. If `pyaudio` fails to install, try `pip install pipwin && pipwin install pyaudio`,
 or use Python 3.12, which has prebuilt wheels.
 
-### Agent mode (Claude)
+### Agent mode (runs on your GPU)
 
-Agent mode needs a Claude API key from [console.anthropic.com](https://console.anthropic.com).
-Each agent task costs a few cents of API usage. Set the key once, then open a new terminal:
+Ray's agent runs on a local AI model through [Ollama](https://ollama.com). It's free, private and
+fast on an NVIDIA GPU. Ray checks your GPU memory and picks the best model you have installed:
 
-```bash
-setx ANTHROPIC_API_KEY "sk-ant-..."
-```
+| Your GPU | Best pick (fast, fits in VRAM) | Install it |
+| --- | --- | --- |
+| 16 GB (e.g. RTX 4060 Ti 16 GB) | `qwen3:14b`, or `gpt-oss:20b` for harder tasks | `ollama pull qwen3:14b` |
+| 8 GB (e.g. RTX 4060 Ti 8 GB) | `qwen3:8b` | `ollama pull qwen3:8b` |
+| No GPU | `qwen3:4b` | `ollama pull qwen3:4b` |
 
-The top-left of the window shows **Claude agent ready** when it's on. Without a key, Ray uses
-Ollama for questions instead (below), and everything else still works.
+The model name and your GPU memory appear at the top left. Click it to switch models. Ray
+loads the model onto the GPU when it starts and keeps it there for an hour, so commands don't
+wait for a reload. Check `nvidia-smi` in a terminal to see your exact GPU memory.
 
 The first time Ray uses the browser it opens its own Chrome (or Edge) window. Sign in to the
 sites you want it to use (LinkedIn, Gmail, booking sites); it remembers those logins.
 
-For offline questions and conversation, install [Ollama](https://ollama.com) and pull a model:
+**Claude instead (optional):** for the hardest tasks, set `RAY_AGENT=claude` and
+`ANTHROPIC_API_KEY` to use Claude. It's more capable, but every task costs API credits.
 
-```bash
-ollama pull qwen3:8b
-```
-
-Pick a different model any time from the menu under the RAY title (`qwen2.5:3b` replies faster).
 
 ## Talking to Ray
 
@@ -72,6 +71,8 @@ Pick a different model any time from the menu under the RAY title (`qwen2.5:3b` 
 | "Write a Python script that renames my photos by date" | Writes it to `~/RayProjects` and opens it in VS Code |
 | "Ask Claude Code to build me a to-do app" | Opens Claude Code in a terminal with the task |
 | "Find out why my PC is slow" | Runs PowerShell commands, **each one approved by you** |
+| "Open Notepad and write a shopping list: milk, eggs, bread" | Focuses the app and types into it |
+| "Find my resume and open it" | Searches your folders and opens the file |
 
 Ray always asks before spending money, booking, submitting, sending messages or deleting
 anything, and you sign in, solve captchas and enter card details yourself. Press **Esc** to stop
@@ -85,18 +86,23 @@ Click **HEY RAY: ON** to turn the always-on wake word off, and **VOICE REPLIES**
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OLLAMA_MODEL` | `qwen3:8b` | Model Ray starts with |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama runs |
 | `RAY_WAKE_WORD` | `1` | `0` starts with the wake word off |
 | `RAY_STT` | `auto` | `auto` uses Whisper if installed, else Google; or force `whisper` / `google` |
 | `RAY_WHISPER_MODEL` | `small.en` | `base.en` is faster on slow PCs, `medium.en` is more accurate |
-| `ANTHROPIC_API_KEY` | | Turns on agent mode |
+| `OLLAMA_MODEL` | best for your GPU | Force a specific local model |
+| `RAY_THINK` | `0` | `1` lets local models think before answering: smarter, slower |
+| `RAY_CONTEXT` | `16384` | How much the local model can keep in mind (bigger uses more VRAM) |
+| `RAY_KEEP_ALIVE` | `60m` | How long the model stays loaded on the GPU |
+| `RAY_AGENT` | `local` | `claude` uses Claude (needs `ANTHROPIC_API_KEY`) |
+| `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
 | `RAY_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for agent mode |
 | `RAY_EFFORT` | `medium` | `low` is faster and cheaper, `high` is more careful |
 | `RAY_BROWSER_PATH` | | Use another Chromium browser (e.g. Brave) for agent mode |
 | `RAY_VOICE` | `zira` | Part of the name of the Windows voice Ray speaks with |
 
-Speech recognition uses Whisper, which runs on your PC and handles accents and app names well.
+Speech recognition uses Whisper on your NVIDIA GPU (on the CPU if there's no GPU), which is fast
+and handles accents and app names well.
 The first time, it downloads its model (about 500 MB). If Whisper isn't installed, Ray uses
 Google's free web recognizer instead. The wake word only counts at the start of a sentence, so
 talking about Ray in the room won't trigger it.
@@ -121,7 +127,9 @@ pew.py            entry point
 ray/commands.py   understands what you say and decides what to do
 ray/system.py     opens/closes apps, websites, media and volume keys
 ray/youtube.py    live YouTube search (no API key)
-ray/agent.py      agent mode: Claude with PC, browser, web search and coding tools
+ray/local_agent.py agent mode on your GPU (Ollama), picks the best model
+ray/agent.py      agent mode with Claude (optional)
+ray/tools.py      everything the agents can do: apps, windows, keys, files, web, browser
 ray/browser.py    the browser window the agent drives (keeps your logins)
 ray/brain.py      local Ollama conversation (offline fallback)
 ray/voice.py      "Hey Ray" wake word, chime, text-to-speech

@@ -24,6 +24,31 @@ WHISPER_HINT = (
 )
 
 
+def _enable_cuda() -> bool:
+    """Make the NVIDIA libraries from pip (nvidia-cublas-cu12, nvidia-cudnn-cu12) loadable. True if a GPU is usable."""
+    if os.getenv("RAY_WHISPER_DEVICE", "auto") == "cpu":
+        return False
+    try:
+        import ctranslate2  # type: ignore
+
+        if ctranslate2.get_cuda_device_count() == 0:
+            return False
+    except Exception:
+        return False
+    if IS_WINDOWS:
+        for package in ("nvidia.cublas", "nvidia.cudnn"):
+            try:
+                module = __import__(package, fromlist=["__path__"])
+            except ImportError:
+                continue
+            for base in module.__path__:
+                folder = os.path.join(base, "bin")
+                if os.path.isdir(folder):
+                    os.add_dll_directory(folder)
+                    os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
 # ----------------------------------------------------------------------- chime
 def _tone_wav(notes: list[tuple[float, float]], volume: float = 0.35, rate: int = 22050) -> bytes:
     frames = bytearray()
@@ -228,12 +253,12 @@ class Listener:
                         time.sleep(0.1)
                         continue
                     try:
-                        audio = recognizer.listen(source, timeout=1, phrase_time_limit=6)
+                        audio = recognizer.listen(source, timeout=1, phrase_time_limit=5)
                     except sr.WaitTimeoutError:
                         continue
                     if self._push.is_set() or self.is_speaking():
                         continue
-                    heard, rest = find_wake_word(self._recognize(recognizer, audio, sr), strict=True)
+                    heard, rest = find_wake_word(self._recognize(recognizer, audio, sr, fast=True), strict=True)
                     if not heard:
                         continue
                     if rest:  # "Hey Ray, open Spotify" in one breath
@@ -268,13 +293,29 @@ class Listener:
         else:
             self.on_error("Sorry, I didn't catch that.")
 
-    def _whisper_model(self):
-        if self._whisper is None:
+    def _whisper_model(self, force_cpu: bool = False):
+        if self._whisper is None or force_cpu:
             from faster_whisper import WhisperModel  # type: ignore
 
             size = os.getenv("RAY_WHISPER_MODEL", "small.en")
-            self._whisper = WhisperModel(size, device="auto", compute_type="int8")
+            if not force_cpu and _enable_cuda():
+                self._whisper = WhisperModel(size, device="cuda", compute_type="float16")  # ~10x faster on an RTX GPU
+                self._whisper_on_gpu = True
+            else:
+                self._whisper = WhisperModel(size, device="cpu", compute_type="int8")
+                self._whisper_on_gpu = False
         return self._whisper
+
+    def _transcribe(self, samples, fast: bool):
+        options = dict(language="en", beam_size=1 if fast else 5, vad_filter=True, initial_prompt=WHISPER_HINT)
+        try:
+            segments, _ = self._whisper_model().transcribe(samples, **options)
+            return " ".join(seg.text for seg in segments).strip()
+        except RuntimeError:
+            if not getattr(self, "_whisper_on_gpu", False):
+                raise
+            segments, _ = self._whisper_model(force_cpu=True).transcribe(samples, **options)  # CUDA libraries missing
+            return " ".join(seg.text for seg in segments).strip()
 
     def _use_whisper(self) -> bool:
         if self.engine == "google":
@@ -285,21 +326,13 @@ class Listener:
         except ImportError:
             return False
 
-    def _recognize(self, recognizer, audio, sr) -> str:
+    def _recognize(self, recognizer, audio, sr, fast: bool = False) -> str:
         if self._use_whisper():
             try:
                 import numpy as np  # type: ignore
 
                 samples = np.frombuffer(audio.get_raw_data(convert_rate=16000, convert_width=2), np.int16)
-                segments, _ = self._whisper_model().transcribe(
-                    samples.astype(np.float32) / 32768.0,
-                    language="en",
-                    beam_size=5,
-                    vad_filter=True,
-                    # Vocabulary hint: makes app names and Ray's name come out right.
-                    initial_prompt=WHISPER_HINT,
-                )
-                return " ".join(seg.text for seg in segments).strip()
+                return self._transcribe(samples.astype(np.float32) / 32768.0, fast)
             except Exception:
                 pass  # fall through to the other recognizers
         if not self.offline:
