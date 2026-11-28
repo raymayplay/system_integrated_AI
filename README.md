@@ -70,7 +70,6 @@ sites you want it to use (LinkedIn, Gmail, booking sites); it remembers those lo
 | "Find Python developer jobs in Pune on LinkedIn and apply to the best one" | Opens LinkedIn in Ray's browser, fills the form, **asks before submitting** |
 | "Book a table for two at an Italian place near me tonight" | Searches, picks options, **asks before booking** |
 | "Write a Python script that renames my photos by date" | Writes it to `~/RayProjects` and opens it in VS Code |
-| "Ask Claude Code to build me a to-do app" | Opens Claude Code in a terminal with the task |
 | "Find out why my PC is slow" | Runs PowerShell commands, **each one approved by you** |
 | "Open Notepad and write a shopping list: milk, eggs, bread" | Focuses the app and types into it |
 | "In Spotify, search for Arijit Singh and play the first song" | Reads Spotify's buttons and boxes on screen, clicks and types |
@@ -113,6 +112,34 @@ The first time, it downloads its model (about 500 MB). If Whisper isn't installe
 Google's free web recognizer instead. The wake word only counts at the start of a sentence, so
 talking about Ray in the room won't trigger it.
 
+## Hands-free coding with Claude Code
+
+| Say | What happens |
+| --- | --- |
+| "Tell Claude to make a to-do app" | Asks once, then Claude Code builds it in `~/RayProjects/todo-app` in the background. VS Code opens so you can watch the files appear, and Ray's caption shows what Claude is doing |
+| *(when it's finished)* | Ray says "Claude Code finished todo-app..." with a short summary |
+| "Tell Claude to add dark mode" | Continues the same project and conversation |
+| "Is Claude done?" | Progress report |
+| "Push it to GitHub" / "Create a public repo called my-todo" | Asks to confirm, then commits, creates the repo, pushes, and opens it in your browser |
+| "Tell Claude to stop" | Stops Claude Code |
+
+One-time setup:
+
+1. Install [Claude Code](https://claude.com/claude-code) and run `claude` once in a terminal to sign in.
+2. Install the GitHub CLI and sign in:
+
+```bash
+winget install GitHub.cli
+```
+
+```bash
+gh auth login
+```
+
+Claude Code runs without stopping for permission prompts, but only inside the project's own
+folder in `RayProjects`, and Ray asks you before it starts a new project and before anything
+goes to GitHub.
+
 ## Voice not working?
 
 Run the voice test. It checks each piece and tells you what's wrong:
@@ -150,6 +177,7 @@ ray/agent.py      agent mode with Claude (optional)
 ray/tools.py      everything the agents can do: apps, windows, keys, files, web, browser
 ray/browser.py    the browser window the agent drives (keeps your logins)
 ray/screen.py     reads and controls any app on screen (UI Automation, mouse, keyboard)
+ray/claude_code.py runs Claude Code in the background and publishes projects to GitHub
 ray/brain.py      local Ollama conversation (offline fallback)
 ray/voice.py      "Hey Ray" wake word, chime, text-to-speech
 ray/ui.py         the animated interface

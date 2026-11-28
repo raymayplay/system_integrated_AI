@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from .browser import Browser, BrowserError
+from .claude_code import CodingWorkspace
 from .screen import Screen, ScreenError
 from .system import IS_WINDOWS, System
 
@@ -65,8 +66,13 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _spec("open_path", "Open a file or folder with its default app (or VS Code for code files).", {"path": _S}),
     _spec("run_powershell", "Run a PowerShell command on the user's PC and return its output. The user approves each command, so explain why in 'reason'.",
           {"command": _S, "reason": _S}),
-    _spec("claude_code", "Hand a software-building task to Claude Code in a new terminal window. 'folder' can be '' for a new folder in RayProjects.",
-          {"task": _S, "folder": _S}),
+    _spec("claude_code", "Have Claude Code build or change software. It works in the background (minutes) and the user is told "
+          "when it's done. new_project=true starts a fresh folder in RayProjects; false continues the current project "
+          "(follow-ups like 'add dark mode'). 'folder' can be '' to choose automatically.",
+          {"task": _S, "folder": _S, "new_project": {"type": "boolean"}}),
+    _spec("claude_code_status", "Check what Claude Code is doing or whether it has finished."),
+    _spec("github_publish", "Put the current Claude Code project on GitHub: commits, creates the repo (or pushes to the existing one). "
+          "The user is asked to confirm.", {"repo_name": _S, "private": {"type": "boolean"}, "description": _S}),
     _spec("ask_user", "Ask the user a question out loud and wait for the answer. Required before purchases, bookings, submissions, "
           "sending messages, or deleting anything, and whenever you need information only the user has.", {"question": _S}),
     _spec("browser_open", "Open a URL in Ray's browser window and return the page text and its numbered interactive elements.", {"url": _S}),
@@ -91,7 +97,8 @@ STEP_LABELS = {
     "open_settings": "Opening Settings", "set_dark_mode": "Changing the theme", "set_brightness": "Adjusting brightness",
     "list_windows": "Checking open windows", "focus_window": "Switching to", "type_text": "Typing", "press_keys": "Pressing",
     "find_files": "Looking for", "read_file": "Reading a file", "write_file": "Writing a file", "open_path": "Opening",
-    "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "ask_user": "Waiting for you",
+    "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "claude_code_status": "Checking on Claude Code",
+    "github_publish": "Publishing to GitHub", "ask_user": "Waiting for you",
     "browser_open": "Opening", "browser_read": "Reading the page", "browser_click": "Clicking", "browser_type": "Typing",
     "screen_read": "Looking at", "screen_click": "Clicking", "screen_type": "Typing", "screen_scroll": "Scrolling",
     "look_at_screen": "Looking at the screen", "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
@@ -181,6 +188,7 @@ class ToolBox:
     def __init__(self, system: System, quick_command: Callable[[str], str], browser: Browser, ask: Callable[[str], str],
                  screen: Screen | None = None) -> None:
         self.screen = screen or Screen()
+        self.coding = CodingWorkspace()
         self.system = system
         self.quick_command = quick_command
         self.browser = browser
@@ -224,7 +232,11 @@ class ToolBox:
                 return "The user declined. Do not run it."
             return s.powershell(args["command"])
         if name == "claude_code":
-            return self._claude_code(args["task"], args["folder"])
+            return self.start_claude_code(args["task"], args["folder"], args.get("new_project", True))
+        if name == "claude_code_status":
+            return self.coding.status()
+        if name == "github_publish":
+            return self.publish(args["repo_name"], args.get("private", True), args.get("description", ""))
         if name == "ask_user":
             return self.ask(args["question"])
         if name.startswith("browser_"):
@@ -303,15 +315,19 @@ class ToolBox:
             return f"Opened {target} in VS Code."
         return f"Opened {target}." if self.system._start(str(target)) else f"Could not open {target}."
 
-    def _claude_code(self, task: str, folder: str) -> str:
-        if not shutil.which("claude"):
-            return "Claude Code isn't installed. Tell the user to install it from claude.com/claude-code."
-        target = self.resolve(folder) if folder else PROJECTS_DIR / re.sub(r"[^a-z0-9]+", "-", task.lower())[:40].strip("-")
-        target.mkdir(parents=True, exist_ok=True)
-        (target / ".ray-task.txt").write_text(task, encoding="utf-8")
-        if IS_WINDOWS:
-            script = f"Set-Location '{target}'; claude (Get-Content -Raw '.ray-task.txt')"
-            subprocess.Popen(["cmd", "/c", "start", "Claude Code", "powershell", "-NoExit", "-Command", script])
-        else:
-            subprocess.Popen(["x-terminal-emulator", "-e", "bash", "-lc", f"cd '{target}' && claude \"$(cat .ray-task.txt)\""])
-        return f"Claude Code is now working on it in a new terminal, in {target}."
+    def start_claude_code(self, task: str, folder: str = "", new_project: bool = True, confirmed: bool = False) -> str:
+        target = self.coding.folder_for(task, folder, new_project)
+        if target != self.coding.project and not confirmed and not self.confirm(
+            f"Claude Code will build this on its own in RayProjects, folder {target.name}, running commands there without asking. Go ahead?"
+        ):
+            return "The user declined."
+        return self.coding.start(task, target)
+
+    def publish(self, repo_name: str = "", private: bool = True, description: str = "", confirmed: bool = False) -> str:
+        project = self.coding.project
+        if project is None:
+            return "There's no project to publish yet. Ask Claude to build something first."
+        kind = "private" if private else "public"
+        if not confirmed and not self.confirm(f"Put {project.name} on GitHub as a {kind} repo?"):
+            return "The user declined."
+        return self.coding.publish(repo_name, private, description)

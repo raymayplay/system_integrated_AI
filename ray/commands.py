@@ -131,12 +131,19 @@ class CommandEngine:
         if agent == "auto":
             agent = make_agent(self.system, self._quick_command)
         self.agent = agent
+        if getattr(agent, "toolbox", None) is not None:
+            self.tools = agent.toolbox
+        else:
+            from .browser import Browser
+            from .tools import ToolBox
+
+            self.tools = ToolBox(self.system, self._quick_command, Browser(), lambda question: "")
 
     def _quick_command(self, command: str) -> str:
         return self._handle_one(clean(command), from_brain=True).text
 
     def _instant(self, t: str) -> Optional[Reply]:
-        for handler in (self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
+        for handler in (self._coding, self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
             reply = handler(t)
             if reply is not None:
                 return reply
@@ -173,6 +180,7 @@ class CommandEngine:
     def _handle_one(self, t: str, from_brain: bool = False) -> Reply:
         for handler in (
             self._confirmation,
+            self._coding,
             self._conversation,
             self._clock,
             self._media,
@@ -213,6 +221,45 @@ class CommandEngine:
         if re.fullmatch(r"(no|nope|cancel|stop|don't|do not|never ?mind|no thanks)", t):
             return Reply("Okay, cancelled.")
         return None  # something else entirely: drop the question and handle it normally
+
+    def _coding(self, t: str) -> Optional[Reply]:
+        """'Tell Claude to make a to-do app' / 'tell Claude to add dark mode' / 'push it to GitHub'."""
+        coding = self.tools.coding
+        task = re.fullmatch(r"(?:tell|ask|have|get|let) claude(?: code)?(?: to)? (.+)|claude(?: code)?[,:]? (.+)", t)
+        if task:
+            request = (task.group(1) or task.group(2)).strip()
+            if re.fullmatch(r"(?:to )?(?:stop|cancel|quit)(?: working| it| that)?", request):
+                if coding.job and not coding.job.finished:
+                    coding.job.stop()
+                    return Reply("I stopped Claude Code.")
+                return Reply("Claude Code isn't running.")
+            fresh = coding.project is None or bool(
+                re.match(r"(?:make|build|create|write|start|code|develop|generate)\b", request)
+                and re.search(r"\b(app|application|website|site|web ?app|game|project|tool|script|bot|api|program|extension|dashboard|clone)\b", request)
+            )
+            folder = coding.folder_for(request, new_project=fresh)
+            if folder == coding.project:
+                return Reply(self.tools.start_claude_code(request, str(folder), new_project=False, confirmed=True))
+            question = f"Claude Code will build this on its own in a new folder, {folder.name}, running commands there without asking. Go ahead?"
+            self.pending = (question, lambda: Reply(self.tools.start_claude_code(request, str(folder), confirmed=True)))
+            return Reply(question)
+        if re.search(r"\b(is claude (?:done|finished|ready)|claude(?:'s| code)? status|how(?:'s| is) claude(?: code)? doing|what(?:'s| is) claude(?: code)? doing|is (?:it|the app) (?:done|ready|finished))\b", t):
+            return Reply(coding.status())
+        publish = re.fullmatch(
+            r"(?:push|publish|upload|put|commit and push)(?: it| this| that| the (?:app|code|project))?(?: to| on)?(?: github| git hub| my github)?(?: as a (public|private)(?: repo)?)?"
+            r"|(?:make|create|start)(?: me)? (?:a |an )?(?:new )?(public |private )?(?:github |git hub )?repo(?:sitory)?(?: for (?:it|this|that|the app))?(?: (?:called|named) ([\w .-]+))?(?: and push(?: it)?)?",
+            t,
+        )
+        if publish:
+            if coding.project is None:
+                return Reply("There's no project to publish yet. Ask Claude to build something first.")
+            visibility = (publish.group(1) or publish.group(2) or "private").strip()
+            private = visibility != "public"
+            name = (publish.group(3) or "").strip()
+            question = f"Put {coding.project.name} on GitHub as a {'private' if private else 'public'} repo?"
+            self.pending = (question, lambda: Reply(self.tools.publish(name, private, confirmed=True)))
+            return Reply(question)
+        return None
 
     def _conversation(self, t: str) -> Optional[Reply]:
         if re.fullmatch(r"(no|nope|no thanks|not now)", t):

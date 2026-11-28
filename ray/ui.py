@@ -120,6 +120,10 @@ class RayApp:
 
         self.listener.start()
         self._register_global_hotkey()
+        coding = self.engine.tools.coding
+        coding.on_notify = lambda text: self.post(self.notify, text)
+        coding.on_progress = lambda text: self.post(self._coding_step, text)
+        self._coding_progress = ""
         agent = self.engine.agent
         if agent is not None:
             agent.ask_user = self.ask_user_blocking
@@ -334,6 +338,8 @@ class RayApp:
             caption = (self._step.rstrip("\u2026") if self._step else caption) + "." * (1 + int(t * 3) % 3)
         if self.state == "idle" and not self.listener.available:
             caption = "Type below to talk to Ray"
+        if self.state == "idle" and self.engine.tools.coding.busy():
+            caption = f"Claude Code: {self._coding_progress or 'starting'}" + "." * (1 + int(t * 2) % 3)
         heard, at = self._heard
         if self.state == "idle" and heard and t - at < 3:
             caption = f"Heard: \u201c{heard[:60]}\u201d"
@@ -355,6 +361,17 @@ class RayApp:
         if self._follow_up:
             self._follow_up = False
             self.listener.listen_now()
+
+    def _coding_step(self, text: str) -> None:
+        self._coding_progress = text
+
+    def notify(self, text: str) -> None:
+        """Something finished in the background (e.g. Claude Code): show it and say it."""
+        self._coding_progress = ""
+        if self._question is None:
+            self._show(None, text)
+        if self.speak_replies and self.speaker.available:
+            self.speaker.say(text)
 
     def _heard_text(self, text: str) -> None:
         self._heard = (text, time.monotonic())
