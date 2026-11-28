@@ -92,6 +92,17 @@ TOOL_SPECS: List[Dict[str, Any]] = [
           "Use whenever the user tells you something worth remembering.", {"fact": _S}),
     _spec("set_reminder", "Remind the user about something after some minutes (spoken out loud).",
           {"minutes": {"type": "number"}, "text": _S}),
+    _spec("start_mission", "Hand a long, multi-step job to a background agent so the user isn't kept waiting (research, comparing "
+          "many options, writing a report, monitoring something once). The user is told when it's done.", {"task": _S}),
+    _spec("list_missions", "See what background missions are running and how far along they are."),
+    _spec("cancel_mission", "Stop background missions whose description matches (empty = all).", {"match": _S}),
+    _spec("schedule_task", "Save a routine that runs by itself: daily_at='HH:MM' (24h) for a daily time, or every_minutes for a repeating "
+          "check. watch=true for 'tell me when X happens' (it only speaks when X is true, then stops). Use '' / 0 for unused fields.",
+          {"task": _S, "daily_at": _S, "every_minutes": {"type": "number"}, "weekdays_only": {"type": "boolean"}, "watch": {"type": "boolean"}}),
+    _spec("list_routines", "List the user's saved routines and watchers."),
+    _spec("cancel_routine", "Delete routines or watchers whose description matches.", {"match": _S}),
+    _spec("write_report", "Save a detailed result (research, comparison, plan, summary) as a nicely formatted report and open it "
+          "in the browser. Write the body in markdown: headings, bullet lists, tables, links to sources.", {"title": _S, "markdown": _S}),
     _spec("ask_user", "Ask the user a question out loud and wait for the answer. Required before purchases, bookings, submissions, "
           "sending messages, or deleting anything, and whenever you need information only the user has.", {"question": _S}),
     _spec("browser_open", "Open a URL in Ray's browser window and return the page text and its numbered interactive elements.", {"url": _S}),
@@ -118,7 +129,10 @@ STEP_LABELS = {
     "find_files": "Looking for", "read_file": "Reading a file", "write_file": "Writing a file", "open_path": "Opening",
     "run_powershell": "Running a command", "claude_code": "Handing off to Claude Code", "claude_code_status": "Checking on Claude Code",
     "github_publish": "Publishing to GitHub", "install_app": "Finding", "uninstall_app": "Removing",
-    "update_apps": "Checking for updates", "remember": "Remembering", "set_reminder": "Setting a reminder", "ask_user": "Waiting for you",
+    "update_apps": "Checking for updates", "remember": "Remembering", "set_reminder": "Setting a reminder",
+    "start_mission": "Starting a background mission", "list_missions": "Checking missions", "cancel_mission": "Stopping a mission",
+    "schedule_task": "Saving a routine", "list_routines": "Checking routines", "cancel_routine": "Removing a routine",
+    "write_report": "Writing the report", "set_plan": "Planning", "complete_step": "Step done", "notify_user": "Telling you", "ask_user": "Waiting for you",
     "browser_open": "Opening", "browser_read": "Reading the page", "browser_click": "Clicking", "browser_type": "Typing",
     "screen_read": "Looking at", "screen_click": "Clicking", "screen_type": "Typing", "screen_scroll": "Scrolling",
     "look_at_screen": "Looking at the screen", "browser_select": "Choosing an option", "browser_press": "Pressing a key", "browser_scroll": "Scrolling", "browser_back": "Going back",
@@ -211,6 +225,8 @@ class ToolBox:
         self.on_notify: Callable[[str], None] = lambda text: None  # set by the UI: show + speak
         self.coding = CodingWorkspace(on_notify=lambda text: self.on_notify(text))
         self.apps = AppInstaller(on_notify=lambda text: self.on_notify(text))
+        self.missions = None  # MissionManager, attached by the CommandEngine
+        self.routines = None  # RoutineStore
         self.system = system
         self.quick_command = quick_command
         self.browser = browser
@@ -271,6 +287,10 @@ class ToolBox:
             return self.remember(args["fact"])
         if name == "set_reminder":
             return self.set_reminder(float(args["minutes"]), args["text"])
+        if name in ("start_mission", "list_missions", "cancel_mission", "schedule_task", "list_routines", "cancel_routine"):
+            return self._autonomy(name, args)
+        if name == "write_report":
+            return self.write_report(args["title"], args["markdown"])
         if name.startswith("browser_"):
             return self._browser(name, args)
         if name.startswith("screen_") or name == "look_at_screen":
@@ -346,6 +366,40 @@ class ToolBox:
             subprocess.Popen([code, str(target)], shell=IS_WINDOWS)
             return f"Opened {target} in VS Code."
         return f"Opened {target}." if self.system._start(str(target)) else f"Could not open {target}."
+
+    # ------------------------------------------------------- missions & routines
+    def _autonomy(self, name: str, args: Dict[str, Any]) -> str:
+        if self.missions is None or self.routines is None:
+            return "Background missions aren't available here."
+        if name == "start_mission":
+            mission = self.missions.start(args["task"])
+            return f"Started background mission {mission.id}: {mission.title}. The user will be told when it's done."
+        if name == "list_missions":
+            return self.missions.summary()
+        if name == "cancel_mission":
+            stopped = self.missions.cancel(args.get("match", ""))
+            return f"Stopped {len(stopped)} mission(s)." if stopped else "No running mission matches."
+        if name == "schedule_task":
+            routine = self.routines.add(
+                args["task"], (args.get("daily_at") or "").strip(), float(args.get("every_minutes") or 0),
+                bool(args.get("weekdays_only")), bool(args.get("watch")),
+            )
+            return f"Saved. {routine.describe()}."
+        if name == "list_routines":
+            return self.routines.describe()
+        if name == "cancel_routine":
+            removed = self.routines.remove(args.get("match", ""))
+            return f"Removed {len(removed)} routine(s)." if removed else "No routine matches."
+        return f"Error: unknown tool {name}"
+
+    def write_report(self, title: str, markdown: str) -> str:
+        import webbrowser
+
+        from .missions import save_report
+
+        path = save_report(title, markdown, PROJECTS_DIR / "reports")
+        webbrowser.open(path.as_uri())
+        return f"Saved the report to {path} and opened it in the browser."
 
     # ------------------------------------------------------------ apps & memory
     def install_app(self, name: str, confirmed: bool = False) -> str:

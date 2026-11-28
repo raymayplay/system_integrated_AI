@@ -140,12 +140,31 @@ class CommandEngine:
             from .tools import ToolBox
 
             self.tools = ToolBox(self.system, self._quick_command, Browser(), lambda question: "")
+        from .missions import MissionManager, RoutineStore, Scheduler
+
+        self.routines = RoutineStore()
+        self.missions = MissionManager(self._new_agent, on_notify=lambda text: self.tools.on_notify(text)) if hasattr(agent, "run") and hasattr(agent, "toolbox") else None
+        self.scheduler = Scheduler(self.routines, self.missions) if self.missions else None
+        self.tools.missions, self.tools.routines = self.missions, self.routines
+
+    def _new_agent(self):
+        """A fresh agent for a background mission: same kind, same model, shared tools."""
+        clone = type(self.agent)(self.system, self._quick_command, toolbox=self.tools)
+        if hasattr(self.agent, "model"):
+            clone.model = self.agent.model
+        clone.ask_user = lambda question: self.agent.ask_user(question)
+        return clone
+
+    def start_background(self) -> None:
+        """Called by the UI: start the routine scheduler."""
+        if self.scheduler:
+            self.scheduler.start()
 
     def _quick_command(self, command: str) -> str:
         return self._handle_one(clean(command), from_brain=True).text
 
     def _instant(self, t: str) -> Optional[Reply]:
-        for handler in (self._coding, self._apps, self._reminder, self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
+        for handler in (self._coding, self._autonomy, self._apps, self._reminder, self._conversation, self._clock, self._media, self._settings, self._power, self._lock):
             reply = handler(t)
             if reply is not None:
                 return reply
@@ -183,6 +202,7 @@ class CommandEngine:
         for handler in (
             self._confirmation,
             self._coding,
+            self._autonomy,
             self._apps,
             self._reminder,
             self._conversation,
@@ -263,6 +283,77 @@ class CommandEngine:
             question = f"Put {coding.project.name} on GitHub as a {'private' if private else 'public'} repo?"
             self.pending = (question, lambda: Reply(self.tools.publish(name, private, confirmed=True)))
             return Reply(question)
+        return None
+
+    def _autonomy(self, t: str) -> Optional[Reply]:
+        """Background missions and routines, without waiting for the AI model."""
+        missions, routines = self.missions, self.routines
+        if missions is None:
+            return None
+        task = re.fullmatch(
+            r"(?:in the background|in background|on your own|while i(?:'m| am) (?:away|working|busy|gone)|start a mission to|mission)[,:]? (.+)"
+            r"|(.+?),? (?:in the background|on your own|while i(?:'m| am) (?:away|working|busy|gone))", t,
+        )
+        if task:
+            job = (task.group(1) or task.group(2)).strip()
+            mission = missions.start(job)
+            return Reply(f"On it in the background: {mission.title}. I'll tell you when it's done.")
+        if re.search(r"\b(what are you (?:working on|doing)|(?:show|list) (?:me )?(?:the |my )?missions|mission status|background (?:tasks|missions)|how(?:'s| is) the mission(?: going)?)\b", t):
+            return Reply(missions.summary())
+        stop = re.fullmatch(r"(?:stop|cancel|abort|kill) (?:all |the |every )?(?:background )?(?:missions?|tasks?)(?: (?:about|for|on) (.+))?", t)
+        if stop:
+            stopped = missions.cancel(stop.group(1) or "")
+            return Reply(f"Stopped {len(stopped)} mission{'s' if len(stopped) != 1 else ''}." if stopped else "Nothing is running in the background.")
+
+        if re.search(r"\b(my routines|(?:list|show) (?:me )?(?:my |all )?(?:routines|watchers|schedules)|what routines|my watchers)\b", t):
+            return Reply(routines.describe())
+        remove = re.fullmatch(r"(?:stop|cancel|delete|remove|turn off|disable) (?:all |the |my )*(?:(.+?) )?(?:routines?|watchers?|briefing|schedules?)", t)
+        if remove:
+            removed = routines.remove(remove.group(1) or ("briefing" if t.endswith("briefing") else ""))
+            return Reply(f"Removed {len(removed)} routine{'s' if len(removed) != 1 else ''}." if removed else "I couldn't find that routine.")
+        if re.fullmatch(r"(?:set ?up|create|start|make)(?: me)? (?:a |my )?(?:daily |morning )?briefing(?: every (?:day|morning))?", t):
+            routine = routines.add(
+                "Give me my morning briefing: today's weather where I live, the top 3 news headlines, and anything I asked you to remember for today.",
+                daily_at="09:00",
+            )
+            return Reply(f"Done. {routine.describe().split(':')[0]}, I'll give you a briefing. Say 'every morning at 8' to choose another time.")
+
+        watching = r"\b(?:tell me|let me know|alert me|notify me|ping me|warn me) (?:when|if|as soon as|once)\b"
+        daily = re.fullmatch(
+            r"every (day|morning|evening|night|weekday|weekdays|workday|weekday morning)(?: at (\d{1,2})(?:[:.](\d{2}))? ?(a\.?m\.?|p\.?m\.?)?)?[,:]? (.+)", t
+        )
+        if daily:
+            period, hour, minute, ampm, job = daily.groups()
+            default = {"morning": 9, "evening": 18, "night": 21}.get(period.split()[-1], 9)
+            h = int(hour) if hour else default
+            if ampm and ampm.startswith("p") and h < 12:
+                h += 12
+            if ampm and ampm.startswith("a") and h == 12:
+                h = 0
+            if not ampm and hour and period in ("evening", "night") and h < 12:
+                h += 12
+            routine = routines.add(job, f"{h}:{minute or '00'}", weekdays_only=period.startswith(("weekday", "workday")),
+                                   watch=bool(re.search(watching, job)))
+            return Reply(f"Saved. {routine.describe()}.")
+        numbers = {"one": 1, "two": 2, "three": 3, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "half an": 0.5, "an": 1, "a": 1}
+        interval = re.fullmatch(r"every (?:(\d+(?:\.\d+)?|one|two|three|five|ten|fifteen|twenty|thirty|half an|an|a) )?(minutes?|mins?|hours?|hrs?)[,:]? (.+)", t)
+        if interval:
+            amount, unit, job = interval.groups()
+            value = float(numbers.get(amount, amount)) if amount else 1.0
+            minutes = value * 60 if unit.startswith(("hour", "hr")) else value
+            routine = routines.add(job, every_minutes=max(5.0, minutes), watch=bool(re.search(watching, job)))
+            return Reply(f"Saved. {routine.describe()}.")
+        watch = re.fullmatch(rf"{watching} (.+)", t)
+        if watch:
+            condition = watch.group(1)
+            if re.search(r"\bclaude\b", condition):
+                return Reply("I'll tell you automatically when Claude Code finishes.")
+            if re.search(r"\b(install(?:ed|ing)?|download(?:ed)?|reminder)\b", condition):
+                return None
+            check = re.search(r"\bevery (\d+) (minutes?|hours?)\b", condition)
+            minutes = (int(check.group(1)) * (60 if check.group(2).startswith("hour") else 1)) if check else 30
+            routine = routines.add(f"tell me when {condition}", every_minutes=max(5, minutes), watch=True)
+            return Reply(f"Got it. I'll check every {routine.every_minutes:g} minutes and tell you when {condition}.")
         return None
 
     def _apps(self, t: str) -> Optional[Reply]:

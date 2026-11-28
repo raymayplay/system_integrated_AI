@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .browser import Browser
 from .system import System
+from .agent_core import CORE_SPECS, AgentCore
 from .tools import LOCAL_WEB_SPECS, PROJECTS_DIR, TOOL_SPECS, ToolBox, known_facts, step_label
 
 MAX_STEPS = 25
@@ -36,7 +37,7 @@ RECOMMENDED = {16: "qwen3:14b", 8: "qwen3:8b", 0: "qwen3:4b"}
 SYSTEM_PROMPT = f"""You are Ray, a capable assistant that works on the user's Windows PC for them. You get things done by calling tools, one step at a time, like a careful human assistant sitting at the computer.
 
 How to work:
-1. Understand the goal. For tasks with several steps, think of a short plan first.
+1. Understand the goal. For tasks with 3 or more steps, call set_plan first (the user sees it as a live checklist), and complete_step after each step.
 2. Act with tools. Never claim you did something you didn't do with a tool.
 3. After each action, check the result (read the page or screen again) before the next step.
 4. When the goal is done, give the final answer.
@@ -51,6 +52,9 @@ Which tool for what:
 - Apps, websites, games and real projects: claude_code (works in the background; new_project=false for follow-up changes). Put it on GitHub with github_publish.
 - When the user tells you something about themselves (name, city, email, skills, preferences), save it with remember.
 - Reminders: set_reminder.
+- Long jobs the user doesn't need to watch (deep research, comparing many options, reports): start_mission, then tell the user you're on it in the background.
+- Things that should happen on a schedule ("every morning...", "every hour check...") or "tell me when X happens": schedule_task (watch=true for "tell me when").
+- Detailed results (research, comparisons, plans): write_report with markdown and sources, then give a one-sentence summary.
 
 Rules:
 - Your final answer is spoken aloud: one or two short, natural sentences. No markdown, lists, links or emoji.
@@ -104,7 +108,7 @@ def _to_ollama(spec: Dict[str, Any]) -> Dict[str, Any]:
     return {"type": "function", "function": {"name": spec["name"], "description": spec["description"], "parameters": spec["input_schema"]}}
 
 
-OLLAMA_TOOLS = [_to_ollama(s) for s in TOOL_SPECS + LOCAL_WEB_SPECS]
+OLLAMA_TOOLS = [_to_ollama(s) for s in CORE_SPECS + TOOL_SPECS + LOCAL_WEB_SPECS]
 TOOL_NAMES = {t["function"]["name"] for t in OLLAMA_TOOLS}
 
 
@@ -112,7 +116,7 @@ class OllamaError(RuntimeError):
     pass
 
 
-class LocalAgent:
+class LocalAgent(AgentCore):
     def __init__(
         self,
         system: Optional[System] = None,
@@ -120,6 +124,7 @@ class LocalAgent:
         browser: Optional[Browser] = None,
         base_url: Optional[str] = None,
         model: Optional[str] = None,
+        toolbox: Optional[ToolBox] = None,
     ) -> None:
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
         self.model = model or os.getenv("OLLAMA_MODEL") or None
@@ -132,7 +137,8 @@ class LocalAgent:
         self.ask_user: Callable[[str], str] = lambda question: "(no user available to answer)"
         self.on_step: Callable[[str], None] = lambda text: None
         self.on_start: Callable[[], None] = lambda: None
-        self.toolbox = ToolBox(system or System(), quick_command, browser or Browser(), lambda q: self.ask_user(q))
+        self.toolbox = toolbox or ToolBox(system or System(), quick_command, browser or Browser(), lambda q: self.ask_user(q))
+        self._init_core()
 
     label = "Local AI"
 
@@ -183,6 +189,7 @@ class LocalAgent:
             return "I can't reach Ollama. Please start Ollama and try again."
         if len(self.messages) > 40:
             self.messages = []
+        self._reset_task()
         self._think = _is_complex(request)  # think before acting on bigger tasks, answer instantly on small ones
         now = datetime.datetime.now().strftime("%A %d %B %Y, %I:%M %p")
         self.messages.append({"role": "user", "content": f"[{now}] {request}"})
@@ -213,7 +220,7 @@ class LocalAgent:
                 else:
                     self.on_step(step_label(name, args))
                     try:
-                        output = self.toolbox.run(name, args)
+                        output = self.run_tool(name, args)
                     except KeyError as exc:
                         output = f"Error: missing argument {exc} for {name}."
                     except Exception as exc:

@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .browser import Browser
 from .system import System
+from .agent_core import CORE_SPECS, AgentCore
 from .tools import PROJECTS_DIR, TOOL_SPECS, ToolBox, known_facts, step_label
 
 MODEL = os.getenv("RAY_CLAUDE_MODEL", "claude-opus-5-5")
@@ -36,6 +37,8 @@ How you act:
 - Controlling any app on the screen: open it, screen_read it, then screen_click / screen_type by [number]; screen_read again after each change. press_keys for shortcuts, look_at_screen for pictures or when screen_read finds nothing. Finding files: find_files, read_file.
 - Installing, removing or updating apps: install_app, uninstall_app, update_apps. Reminders: set_reminder.
 - When the user tells you something about themselves, save it with remember; use the saved facts instead of asking again.
+- Tasks with 3 or more steps: set_plan first (shown as a live checklist), complete_step after each.
+- Long jobs the user doesn't need to watch: start_mission. Schedules and "tell me when X": schedule_task. Detailed results: write_report.
 - Anything else on the PC: run_powershell (the user approves each command).
 
 Safety rules (always follow these):
@@ -47,7 +50,7 @@ Safety rules (always follow these):
 
 TOOLS: List[Dict[str, Any]] = [
     {"type": "web_search_20260209", "name": "web_search", "max_uses": 5},
-    *({**spec, "strict": True} for spec in TOOL_SPECS),
+    *({**spec, "strict": True} for spec in CORE_SPECS + TOOL_SPECS),
 ]
 
 
@@ -64,7 +67,7 @@ def configured() -> bool:
     )
 
 
-class Agent:
+class Agent(AgentCore):
     label = "Claude agent"
 
     def __init__(
@@ -73,6 +76,7 @@ class Agent:
         quick_command: Callable[[str], str] = lambda command: "Quick commands are unavailable.",
         browser: Optional[Browser] = None,
         client: Any = None,
+        toolbox: Optional[ToolBox] = None,
     ) -> None:
         self._client = client
         self.messages: List[Dict[str, Any]] = []
@@ -81,7 +85,8 @@ class Agent:
         self.ask_user: Callable[[str], str] = lambda question: "(no user available to answer)"
         self.on_step: Callable[[str], None] = lambda text: None
         self.on_start: Callable[[], None] = lambda: None
-        self.toolbox = ToolBox(system or System(), quick_command, browser or Browser(), lambda q: self.ask_user(q))
+        self.toolbox = toolbox or ToolBox(system or System(), quick_command, browser or Browser(), lambda q: self.ask_user(q))
+        self._init_core()
 
     @property
     def client(self):
@@ -98,6 +103,7 @@ class Agent:
         import anthropic
 
         self._cancel.clear()
+        self._reset_task()
         self.on_start()
         if len(self.messages) > 60:  # start a fresh conversation instead of growing forever
             self.messages = []
@@ -148,7 +154,7 @@ class Agent:
                     continue
                 self.on_step(step_label(block.name, block.input))
                 try:
-                    output = self.toolbox.run(block.name, block.input)
+                    output = self.run_tool(block.name, block.input)
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})
                 except Exception as exc:
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": f"Error: {exc}", "is_error": True})

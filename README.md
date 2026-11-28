@@ -116,6 +116,27 @@ The first time, it downloads its model (about 500 MB). If Whisper isn't installe
 Google's free web recognizer instead. The wake word only counts at the start of a sentence, so
 talking about Ray in the room won't trigger it.
 
+## Autopilot: missions, routines and watchers
+
+Ray doesn't just answer; it works on its own.
+
+| Say | What happens |
+| --- | --- |
+| "Research the best gaming laptops under 80k **in the background**" | A separate agent takes it on. Ray stays free, the mission shows above the input box with its progress, and when it's done Ray reads you the result and opens a formatted report |
+| "Compare the best mechanical keyboards **on your own**" | Same; several missions can run at once |
+| "What are you working on?" / "Stop the laptop mission" | Status / cancel |
+| "**Every morning at 9**, give me the weather and top news" | A saved routine that runs by itself every day |
+| "**Every weekday at 6 pm**, summarize what's new on Hacker News" | Weekdays only |
+| "**Every 2 hours** check if my website is up" | Repeating check |
+| "**Tell me when** the iPhone 16 drops below 60,000 on Amazon" | A watcher: checks every 30 minutes, stays quiet until it's true, tells you, then stops |
+| "Set up my morning briefing" | Daily 9 AM briefing: weather, headlines, your notes |
+| "Show my routines" / "Stop the bitcoin watcher" | Manage them |
+
+For bigger tasks, the agent writes a plan first and shows it as a **live checklist** under its
+reply, ticking off each step as it goes. Reports are saved in `~/RayProjects/reports`, and
+routines in `~/.ray/routines.json`. Routines run while Ray is open: add it to Windows startup
+(below) to keep them going.
+
 ## Hands-free coding with Claude Code
 
 | Say | What happens |
@@ -183,6 +204,8 @@ ray/browser.py    the browser window the agent drives (keeps your logins)
 ray/screen.py     reads and controls any app on screen (UI Automation, mouse, keyboard)
 ray/claude_code.py runs Claude Code in the background and publishes projects to GitHub
 ray/apps.py       installs, updates and removes apps with winget
+ray/missions.py   background missions, routines, watchers and reports
+ray/agent_core.py live plans and notify_user, shared by both agents
 ray/brain.py      local Ollama conversation (offline fallback)
 ray/voice.py      "Hey Ray" wake word, chime, text-to-speech
 ray/ui.py         the animated interface

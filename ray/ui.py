@@ -92,6 +92,10 @@ class RayApp:
         self.speak_replies = True
         self._follow_up = False
         self._busy = False  # a command or agent task is running
+        self._plan: List[str] = []
+        self._plan_done: set = set()
+        self._ask_lock = threading.Lock()  # one question at a time, even with several missions running
+        self._last_mission_draw = 0.0
         self._step = ""  # what the agent is doing right now
         self._question: Optional[tuple[threading.Event, dict]] = None  # agent waiting for an answer
         self._videos: List[Video] = []
@@ -128,6 +132,11 @@ class RayApp:
             agent.ask_user = self.ask_user_blocking
             agent.on_step = lambda text: self.post(self._set_step, text)
             agent.on_start = lambda: self.post(self._agent_started)
+            if hasattr(agent, "on_plan"):
+                agent.on_plan = lambda steps, done: self.post(self._set_plan, steps, done)
+        if self.engine.missions is not None:
+            self.engine.missions.on_change = lambda: self.post(self._layout_text)
+        self.engine.start_background()
         self.root.after(200, self._load_models)
         self.root.after(16, self._tick)
         self.post(self._greet)
@@ -242,7 +251,60 @@ class RayApp:
         reply_top = (box[3] + 14) if box and c.itemcget(self.you_text, "text") else top
         c.coords(self.reply_text, self._width / 2, reply_top)
         box = c.bbox(self.reply_text)
-        self._draw_videos((box[3] + 20) if box and c.itemcget(self.reply_text, "text") else reply_top)
+        below = (box[3] + 20) if box and c.itemcget(self.reply_text, "text") else reply_top
+        below = self._draw_plan(below)
+        self._draw_videos(below)
+        self._draw_missions()
+
+    # ------------------------------------------------------- plan & missions
+    def _draw_plan(self, top: float) -> float:
+        """The agent's live checklist under the reply."""
+        c = self.canvas
+        c.delete("plan")
+        if not self._plan:
+            return top
+        x = max(40, self._width / 2 - 190)
+        for i, step in enumerate(self._plan[:8]):
+            done = (i + 1) in self._plan_done
+            current = not done and all((j + 1) in self._plan_done for j in range(i))
+            mark = "\u2713" if done else ("\u25b8" if current else "\u25cb")
+            color = GREEN if done else (CYAN if current else MUTED)
+            c.create_text(x, top + i * 22, text=f"{mark}  {step[:60]}", fill=color, anchor="w",
+                          font=(FONT, 10, "bold" if current else "normal"), tags="plan")
+        return top + min(len(self._plan), 8) * 22 + 12
+
+    def _missions_height(self) -> float:
+        missions = self.engine.missions
+        return len(missions.visible()[:3]) * 34 + 6 if missions and missions.visible() else 0
+
+    def _draw_missions(self) -> None:
+        """Background missions, just above the input box."""
+        c = self.canvas
+        c.delete("mission")
+        missions = self.engine.missions
+        if not missions or not self._width:
+            return
+        spinner = "\u25d0\u25d3\u25d1\u25d2"[int(time.monotonic() * 4) % 4]
+        bottom = self._height - 124
+        for n, mission in enumerate(reversed(missions.visible()[-3:])):
+            y = bottom - n * 34
+            running = mission.status == "running"
+            icon = spinner if running else ("\u2713" if mission.status == "done" else "\u2715")
+            color = CYAN if running else (GREEN if mission.status == "done" else RED)
+            detail = (mission.progress() + " \u00b7 " if mission.progress() else "") + (mission.step if running else mission.status)
+            c.create_polygon(*self._rounded(22, y - 15, self._width - 22, y + 15, 12), smooth=True, fill="#0e1336",
+                             outline=PILL_EDGE, tags="mission")
+            c.create_text(38, y, text=icon, fill=color, font=(FONT, 11, "bold"), tags="mission")
+            room = self._width - 100
+            title_chars, detail_chars = max(12, int(room * 0.5 / 7.6)), max(10, int(room * 0.45 / 6.4))
+            title = mission.title if len(mission.title) <= title_chars else mission.title[: title_chars - 1].rstrip() + "\u2026"
+            detail = detail if len(detail) <= detail_chars else detail[: detail_chars - 1].rstrip() + "\u2026"
+            c.create_text(56, y, text=title, fill=TEXT, font=(FONT, 10, "bold"), anchor="w", tags="mission")
+            c.create_text(self._width - 36, y, text=detail, fill=MUTED, font=(FONT, 9), anchor="e", tags="mission")
+
+    def _set_plan(self, steps, done) -> None:
+        self._plan, self._plan_done = list(steps), set(done)
+        self._layout_text()
 
     @staticmethod
     def _rounded(x0: float, y0: float, x1: float, y1: float, r: float) -> list[float]:
@@ -251,7 +313,7 @@ class RayApp:
     def _draw_videos(self, top: float) -> None:
         c = self.canvas
         c.delete("video")
-        limit = self._height - 120
+        limit = self._height - 120 - self._missions_height()
         for i, video in enumerate(self._videos):
             y0 = top + i * 50
             if y0 + 44 > limit:
@@ -283,6 +345,10 @@ class RayApp:
             fn(*args)
         if self._width:
             self._animate()
+            now = time.monotonic()
+            if self.engine.missions and self.engine.missions.running() and now - self._last_mission_draw > 0.25:
+                self._last_mission_draw = now
+                self._draw_missions()
         self.root.after(16, self._tick)
 
     def _animate(self) -> None:
@@ -465,6 +531,7 @@ class RayApp:
         self.speaker.stop()
         self._show(text, "")
         self._busy = True
+        self._plan, self._plan_done = [], set()
         self._step = ""
         self.set_state("thinking")
 
@@ -530,13 +597,14 @@ class RayApp:
         self._step = text
 
     def ask_user_blocking(self, question: str) -> str:
-        """Called from the agent's thread: ask out loud, wait for the answer."""
-        event, box = threading.Event(), {}
-        self.post(self._begin_question, question, event, box)
-        if not event.wait(timeout=600):
-            self.post(self._end_question_timeout)
-            return "(the user did not answer)"
-        return box.get("answer", "")
+        """Called from an agent's thread (foreground or mission): ask out loud, wait for the answer."""
+        with self._ask_lock:
+            event, box = threading.Event(), {}
+            self.post(self._begin_question, question, event, box)
+            if not event.wait(timeout=600):
+                self.post(self._end_question_timeout)
+                return "(the user did not answer)"
+            return box.get("answer", "")
 
     def _begin_question(self, question: str, event: threading.Event, box: dict) -> None:
         self._question = (event, box)
