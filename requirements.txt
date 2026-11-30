@@ -1,0 +1,25 @@
+# Ray's UI and quick commands use only the Python standard library.
+# Platform markers install only what your OS needs (Windows or macOS).
+
+# Voice: "Hey Ray" wake word and spoken replies (macOS speaks with its built-in voices)
+SpeechRecognition>=3.10.0
+pyaudio>=0.2.14
+pyttsx3>=2.90; platform_system != "Darwin"
+pywin32>=306; platform_system == "Windows"
+
+# Accurate speech recognition on your computer (NVIDIA GPU on Windows, CPU/Apple Silicon on Mac)
+faster-whisper>=1.1.0
+nvidia-cublas-cu12; platform_system == "Windows"
+nvidia-cudnn-cu12==9.*; platform_system == "Windows"
+
+# Agent mode: drives your browser (uses your installed Chrome or Edge)
+playwright>=1.45.0
+
+# Agent mode: sees and controls any app on the screen
+uiautomation>=2.0.18; platform_system == "Windows"
+pyobjc-framework-Quartz>=10.0; platform_system == "Darwin"
+pyobjc-framework-Cocoa>=10.0; platform_system == "Darwin"
+pillow>=10.0
+
+# Optional: Claude as the agent instead of the local model (set RAY_AGENT=claude)
+anthropic>=2.0.0

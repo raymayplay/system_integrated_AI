@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Personal data: never commit
+.env
+.env.*
+*.log
+*.pem
+*.key
+credentials*.json
+token*.json
+notes.txt
+routines.json
+.ray/
+RayProjects/
+.local_ai_memory.txt
+.local_ai_email_state.json
+.ray-claude.log
+.ray-task.txt
