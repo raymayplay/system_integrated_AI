@@ -8,6 +8,7 @@ handing coding tasks to Claude Code. Risky steps always ask you first.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -21,7 +22,7 @@ MODEL = os.getenv("RAY_CLAUDE_MODEL", "claude-opus-5-5")
 EFFORT = os.getenv("RAY_EFFORT", "medium")
 MAX_STEPS = 40
 
-SYSTEM_PROMPT = f"""You are Ray, a voice assistant that runs on the user's Windows PC and can act on it, like Alexa combined with an AI browser agent.
+SYSTEM_PROMPT = f"""You are Ray, a voice assistant that runs on the user's {'Mac' if sys.platform == 'darwin' else 'Windows PC'} and can act on it, like Alexa combined with an AI browser agent.
 
 How you talk:
 - Your final reply is spoken aloud. Keep it to one to three short, natural sentences. No markdown, lists, URLs or emoji.

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -52,9 +53,9 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _spec("quick_command", "Run one of Ray's built-in PC commands, written as the user would say it, e.g. 'open spotify', "
           "'close chrome', 'play lofi beats on youtube', 'search youtube for pasta recipes', 'volume up', 'pause', 'open downloads'.",
           {"command": _S}),
-    _spec("open_settings", "Open a Windows Settings page, e.g. 'bluetooth', 'wifi', 'display', 'sound', 'windows update'. '' opens Settings home.",
+    _spec("open_settings", "Open a Settings page (Windows Settings or Mac System Settings), e.g. 'bluetooth', 'wifi', 'display', 'sound', 'windows update'. '' opens Settings home.",
           {"page": _S}),
-    _spec("set_dark_mode", "Switch Windows between dark mode (true) and light mode (false).", {"dark": {"type": "boolean"}}),
+    _spec("set_dark_mode", "Switch the computer between dark mode (true) and light mode (false).", {"dark": {"type": "boolean"}}),
     _spec("set_brightness", "Set the screen brightness from 0 to 100 (laptop screens).", {"percent": {"type": "integer"}}),
     _spec("list_windows", "List the titles of the app windows open on the PC."),
     _spec("focus_window", "Bring an open app window to the front by (part of) its title, e.g. 'Notepad', 'Visual Studio Code'.", {"title": _S}),
@@ -75,7 +76,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     _spec("write_file", f"Create or overwrite a text file (code, notes, documents). Relative paths are saved in {PROJECTS_DIR}. Returns the full path.",
           {"path": _S, "content": _S}),
     _spec("open_path", "Open a file or folder with its default app (or VS Code for code files).", {"path": _S}),
-    _spec("run_powershell", "Run a PowerShell command on the user's PC and return its output. The user approves each command, so explain why in 'reason'.",
+    _spec("run_powershell", f"Run a {'zsh' if sys.platform == 'darwin' else 'PowerShell'} command on the user's computer and return its output. The user approves each command, so explain why in 'reason'.",
           {"command": _S, "reason": _S}),
     _spec("claude_code", "Have Claude Code build or change software. It works in the background (minutes) and the user is told "
           "when it's done. new_project=true starts a fresh folder in RayProjects; false continues the current project "
@@ -404,7 +405,7 @@ class ToolBox:
     # ------------------------------------------------------------ apps & memory
     def install_app(self, name: str, confirmed: bool = False) -> str:
         if not self.apps.available():
-            return "winget isn't available. Install 'App Installer' from the Microsoft Store."
+            return self.apps.missing()
         package = self.apps.find(name)
         if package is None:
             return f"I couldn't find {name} in the app catalog. Try browser_open with its official download page."
@@ -422,7 +423,7 @@ class ToolBox:
 
     def update_apps(self, confirmed: bool = False) -> str:
         if not self.apps.available():
-            return "winget isn't available. Install 'App Installer' from the Microsoft Store."
+            return self.apps.missing()
         pending = self.apps.updates_available()
         if not pending:
             return "All your apps are already up to date."

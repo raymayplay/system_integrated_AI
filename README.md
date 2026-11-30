@@ -1,11 +1,11 @@
-# Ray: an AI agent for your Windows PC
+# Ray: an AI agent for your PC and Mac
 
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](#requirements)
+[![Platform: Windows | macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue.svg)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Runs locally](https://img.shields.io/badge/AI-runs%20on%20your%20GPU-6f42c1.svg)](#choosing-a-local-model)
 
 Ray is a voice-first assistant with a futuristic, Siri-style interface that actually does things on
-your PC. Say **"Hey Ray"**, it chimes, listens and answers out loud, then gets to work: it opens and
+your Windows PC or Mac. Say **"Hey Ray"**, it chimes, listens and answers out loud, then gets to work: it opens and
 controls apps, drives your browser like an AI browser agent, installs software, runs background
 missions and routines, and has Claude Code build apps and publish them to GitHub.
 
@@ -16,7 +16,8 @@ API key.
 
 - [Features](#features)
 - [Requirements](#requirements)
-- [Install](#install)
+- [Install on Windows](#install-on-windows)
+- [Install on Mac](#install-on-mac)
 - [Update](#update)
 - [Choosing a local model](#choosing-a-local-model)
 - [What you can say](#what-you-can-say)
@@ -47,14 +48,16 @@ API key.
 
 ## Requirements
 
-- Windows 10 or 11
-- [Anaconda or Miniconda](https://www.anaconda.com/download) (Python 3.12 is installed for you)
+- **Windows 10 or 11**, or **macOS 13 (Ventura) or newer**
 - [Ollama](https://ollama.com/download) for the AI
-- Recommended: an NVIDIA GPU (8 GB or more) and a microphone
+- Windows: [Anaconda or Miniconda](https://www.anaconda.com/download) (Python 3.12 is installed for you)
+- Mac: nothing else; the setup script installs what's needed (Homebrew, Python 3.12, PortAudio)
+- Recommended: an NVIDIA GPU (8 GB or more) on Windows, or an Apple Silicon Mac (M1 or newer, 16 GB
+  or more), and a microphone
 - Optional: [Claude Code](https://claude.com/claude-code) and the
   [GitHub CLI](https://cli.github.com/) for hands-free coding
 
-## Install
+## Install on Windows
 
 Open **Anaconda Prompt** and run these one at a time:
 
@@ -102,7 +105,60 @@ To start Ray automatically when you sign in to Windows (needed for routines to k
 python pew.py --install-startup
 ```
 
+## Install on Mac
+
+Open **Terminal** and run these one at a time:
+
+```bash
+cd ~/Documents
+```
+
+```bash
+git clone https://github.com/raymayplay/system_integrated_AI.git
+```
+
+```bash
+cd system_integrated_AI
+```
+
+```bash
+./setup_mac.sh
+```
+
+The setup script installs Homebrew (if needed), PortAudio for the microphone, a Python 3.12
+environment (your conda `ray` environment if you use Anaconda, otherwise a `.venv`), and Ray's
+packages. Then install [Ollama](https://ollama.com/download), open it, and download a model:
+
+```bash
+ollama pull qwen3:8b
+```
+
+Start Ray by double-clicking **`launch_ray.command`** in Finder (the first time, right-click it and
+choose **Open**).
+
+**Permissions:** the first time, macOS asks to let **Terminal** use the **Microphone** (voice),
+**Accessibility** (controlling apps, typing, clicking) and **Screen Recording** ("what's on my
+screen"). Allow them, or turn them on later in System Settings > Privacy & Security, then restart Ray.
+
+To start Ray when you log in:
+
+```bash
+./launch_ray.command --install-startup
+```
+
+**How the Mac version differs:**
+
+- Shortcuts: Windows-style shortcuts are translated, so "press ctrl+s" presses Cmd+S. Say "control"
+  for the real Control key.
+- App installs use Homebrew instead of winget ("install Spotify" runs `brew install --cask spotify`).
+- Ray speaks with the built-in macOS voices (Samantha by default, change with `RAY_VOICE`).
+- Talk without the wake word with Ctrl+Space while Ray's window is focused (there's no system-wide
+  hotkey on Mac yet).
+- Speech recognition runs on the CPU; on Apple Silicon it's still fast.
+
 ## Update
+
+On Windows (Anaconda Prompt):
 
 ```bash
 cd $HOME\Documents\system_integrated_AI
@@ -120,6 +176,20 @@ conda activate ray
 pip install -r requirements.txt
 ```
 
+On Mac (Terminal), `setup_mac.sh` is safe to run again and installs any new packages:
+
+```bash
+cd ~/Documents/system_integrated_AI
+```
+
+```bash
+git pull
+```
+
+```bash
+./setup_mac.sh
+```
+
 Your notes, routines and browser logins live in `~/.ray`, outside the project folder, so updating
 never touches them.
 
@@ -128,13 +198,14 @@ never touches them.
 Ray checks your GPU and picks the best model you've installed. It shows the model and your GPU
 memory at the top left; click it to switch.
 
-| Your GPU | Best pick | Install it |
+| Your computer | Best pick | Install it |
 | --- | --- | --- |
-| 16 GB | `gpt-oss:20b` (smartest) or `qwen3:14b` (faster) | `ollama pull gpt-oss:20b` |
-| 8 GB | `qwen3:8b` | `ollama pull qwen3:8b` |
-| No GPU | `qwen3:4b` | `ollama pull qwen3:4b` |
+| NVIDIA GPU with 16 GB, or a Mac with 32 GB or more | `gpt-oss:20b` (smartest) or `qwen3:14b` (faster) | `ollama pull gpt-oss:20b` |
+| NVIDIA GPU with 8 GB, or a Mac with 16 GB | `qwen3:8b` | `ollama pull qwen3:8b` |
+| No GPU, or a Mac with 8 GB | `qwen3:4b` | `ollama pull qwen3:4b` |
 
-Run `nvidia-smi` to see how much GPU memory you have. For "what's on my screen?" also install a
+On Windows, run `nvidia-smi` to see your GPU memory. Apple Silicon Macs share memory between the
+CPU and GPU, so Ray counts about two thirds of your RAM. For "what's on my screen?" also install a
 vision model: `ollama pull qwen2.5vl:7b`.
 
 Ray loads the model onto the GPU at startup and keeps it there, thinks before acting only on
@@ -216,7 +287,7 @@ gh auth login
 
 | Key | Action |
 | --- | --- |
-| Ctrl+Alt+Space | Talk to Ray from any app |
+| Ctrl+Alt+Space | Talk to Ray from any app (Windows) |
 | Ctrl+Space or F2 | Talk (when Ray's window is focused) |
 | Enter | Send a typed command |
 | Esc | Stop Ray talking, or stop the current task |
@@ -256,7 +327,8 @@ agent mode, keep `ANTHROPIC_API_KEY` in an environment variable, not in a file i
 
 ## Settings
 
-Set these with `setx NAME value` and reopen the terminal.
+On Windows, set these with `setx NAME value` and reopen the terminal. On Mac, add
+`export NAME=value` to `~/.zshrc`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -274,7 +346,7 @@ Set these with `setx NAME value` and reopen the terminal.
 | `RAY_STT` | `auto` | `auto` uses Whisper if installed, else Google; or `whisper` / `google` |
 | `RAY_WHISPER_MODEL` | `small.en` | `base.en` is faster, `medium.en` more accurate |
 | `RAY_WHISPER_DEVICE` | `auto` | `cpu` keeps speech recognition off the GPU |
-| `RAY_VOICE` | `zira` | Part of the name of the Windows voice Ray speaks with |
+| `RAY_VOICE` | `zira` / `Samantha` | The voice Ray speaks with (Windows / Mac) |
 | `RAY_BROWSER_PATH` | your Chrome/Edge | Another Chromium browser (e.g. Brave) for the agent |
 | `RAY_OPEN_EDITOR` | `1` | `0` stops VS Code opening when Claude Code starts |
 
@@ -290,14 +362,24 @@ It lists your microphones; if Ray uses the wrong one, set `RAY_MIC` to its numbe
 the caption briefly shows "Heard: ..." for everything it hears. The top right shows **VOICE OFF**
 (click it to see why) or **MIC PROBLEM** if something's wrong.
 
-**`launch_ray.cmd` does nothing.** Run `python pew.py` once from the `ray` environment; the
-launcher then knows which Python to use.
+**`launch_ray.cmd` does nothing (Windows).** Run `python pew.py` once from the `ray` environment;
+the launcher then knows which Python to use.
+
+**Mac: "Ray needs Accessibility permission" or clicks do nothing.** System Settings > Privacy &
+Security > Accessibility: turn on Terminal, then restart Ray. For "what's on my screen", also allow
+Screen Recording.
+
+**Mac: `launch_ray.command` won't open.** Right-click it and choose Open the first time, or run
+`./setup_mac.sh` again.
+
+**Mac: an app install fails asking for a password.** Some apps need your Mac password: run the
+`brew install` command Ray tells you in Terminal.
 
 **"Ollama offline".** Start Ollama from the Start menu, then click the model label to retry.
 
 **"No model".** Install one: `ollama pull qwen3:8b`.
 
-**Installs fail.** Install **App Installer** from the Microsoft Store (it provides `winget`). If
+**Installs fail (Windows).** Install **App Installer** from the Microsoft Store (it provides `winget`). If
 Windows asks for permission during an install, click Yes.
 
 **Anything else.** Check `~/.ray/ray.log`.
@@ -306,7 +388,9 @@ Windows asks for permission during an install, click Yes.
 
 ```
 pew.py              entry point (python pew.py)
-launch_ray.cmd      double-click launcher
+launch_ray.cmd      double-click launcher (Windows)
+launch_ray.command  double-click launcher (Mac)
+setup_mac.sh        one-step Mac setup
 ray/
   app.py            command line: --voice-test, --install-startup, one-off commands
   ui.py             the animated interface
@@ -321,8 +405,9 @@ ray/
   missions.py       background missions, routines, watchers, reports
   claude_code.py    runs Claude Code in the background, publishes to GitHub
   privacy.py        keeps secrets and personal data out of published code
-  apps.py           installs, updates and removes apps (winget)
-  system.py         apps, settings, media keys, windows, files
+  apps.py           installs, updates and removes apps (winget / Homebrew)
+  system.py         apps, settings, media keys, windows, files (Windows)
+  macos.py          the Mac versions: apps, System Settings, keys, screen reading, speech
   youtube.py        live YouTube search
   brain.py          plain Ollama chat (fallback)
 tests/              pytest suite

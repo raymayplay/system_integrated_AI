@@ -6,6 +6,7 @@ import math
 import os
 import queue
 import random
+import sys
 import threading
 import time
 import tkinter as tk
@@ -15,7 +16,7 @@ from .commands import CommandEngine, Reply
 from .voice import Listener, Speaker
 from .youtube import Video
 
-FONT = "Segoe UI" if os.name == "nt" else "Helvetica"
+FONT = "Segoe UI" if os.name == "nt" else "Helvetica Neue" if sys.platform == "darwin" else "Helvetica"
 BG_TOP, BG_BOTTOM = "#0b1033", "#020309"
 TEXT, MUTED, DIM = "#f4f7ff", "#8a94c0", "#3a4370"
 PILL, PILL_EDGE = "#10153a", "#2a3270"
@@ -38,6 +39,8 @@ STATE_CAPTION = {
 WAVES = [(1.6, 0.11, 1.0, 0), (2.3, -0.08, 0.75, 1), (1.1, 0.06, 0.6, 2), (2.9, 0.14, 0.4, 0)]
 GLOW = [(11, 0.86), (6, 0.62), (2, 0.0)]  # (line width, how much it fades into the background)
 POINTS = 72
+HINT = ("Enter to send  \u00b7  Ctrl+Space to talk  \u00b7  Esc to stop" if sys.platform == "darwin"
+        else "Enter to send  \u00b7  Ctrl+Alt+Space to talk from anywhere  \u00b7  Esc to stop")
 
 
 def _rgb(color: str) -> tuple[int, int, int]:
@@ -195,7 +198,7 @@ class RayApp:
         c.tag_bind("mic", "<Leave>", lambda _e: c.config(cursor=""))
         c.tag_bind("orb", "<Button-1>", lambda _e: self.push_to_talk())
 
-        self.hint = c.create_text(0, 0, text="Enter to send  ·  Ctrl+Alt+Space to talk from anywhere  ·  Esc to stop", fill=DIM, font=(FONT, 9))
+        self.hint = c.create_text(0, 0, text=HINT, fill=DIM, font=(FONT, 9))
 
     def _placeholder(self, show: bool) -> None:
         if show and not self.entry.get():

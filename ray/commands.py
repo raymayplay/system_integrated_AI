@@ -361,7 +361,7 @@ class CommandEngine:
         apps = self.tools.apps
         if re.fullmatch(r"(?:update|upgrade) (?:all )?(?:of )?(?:my |the )?(?:apps|applications|programs|software)|check for (?:app )?updates", t):
             if not apps.available():
-                return Reply("winget isn't available. Install App Installer from the Microsoft Store.")
+                return Reply(apps.missing())
             question = "Update all your apps to the latest versions?"
             self.pending = (question, lambda: Reply(self.tools.update_apps(confirmed=True)))
             return Reply(question)
@@ -376,7 +376,7 @@ class CommandEngine:
         if len(target.split()) > 4 or re.search(not_an_app, target):
             return None  # "download this video" etc. is a job for the agent
         if not apps.available():
-            return Reply("winget isn't available. Install App Installer from the Microsoft Store.")
+            return Reply(apps.missing())
         if verb in ("uninstall", "remove"):
             package = apps.installed(target)
             if package is None:

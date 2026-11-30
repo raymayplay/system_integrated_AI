@@ -361,3 +361,6 @@ class System:
             return bool(ctypes.windll.user32.LockWorkStation())  # type: ignore[attr-defined]
         return subprocess.call(["loginctl", "lock-session"]) == 0
 
+
+if sys.platform == "darwin":  # every `from .system import System` gets the Mac version
+    from .macos import MacSystem as System  # noqa: E402,F811

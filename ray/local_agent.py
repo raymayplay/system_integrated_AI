@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -34,7 +35,11 @@ PREFERRED = {
 }
 RECOMMENDED = {16: "qwen3:14b", 8: "qwen3:8b", 0: "qwen3:4b"}
 
-SYSTEM_PROMPT = f"""You are Ray, a capable assistant that works on the user's Windows PC for them. You get things done by calling tools, one step at a time, like a careful human assistant sitting at the computer.
+OS_LABEL = "Mac" if sys.platform == "darwin" else "Windows PC"
+OS_NOTE = ("\nThis is a Mac: apps live in /Applications, settings are in System Settings, run_powershell runs zsh, "
+           "and shortcuts use cmd (press_keys maps ctrl to cmd)." if sys.platform == "darwin" else "")
+
+SYSTEM_PROMPT = f"""You are Ray, a capable assistant that works on the user's {OS_LABEL} for them. You get things done by calling tools, one step at a time, like a careful human assistant sitting at the computer.
 
 How to work:
 1. Understand the goal. For tasks with 3 or more steps, call set_plan first (the user sees it as a live checklist), and complete_step after each step.
@@ -63,12 +68,17 @@ Rules:
 - If a site needs a password, captcha or card details, ask the user to do it in the browser window, then continue.
 - Privacy: never upload, attach, send, post or paste the user's personal files or details (documents, photos, IDs, notes, passwords, addresses, phone numbers, emails) anywhere unless the user asked for exactly that; when in doubt, ask_user first. Never put personal data or secrets into code, commits, reports or public posts.
 - If something fails twice, try a different approach once (another site, the browser instead of search, screen_read instead of guessing); if that fails too, stop and explain."""
+SYSTEM_PROMPT += OS_NOTE
 
 THINKING_FAMILIES = {"qwen3": False, "deepseek-r1": False, "gpt-oss": "low", "magistral": False}
 
 
 def gpu_memory_gb() -> Optional[float]:
-    """Total memory of the biggest NVIDIA GPU, or None."""
+    """Total memory of the biggest NVIDIA GPU (or usable shared memory on Apple Silicon), or None."""
+    if sys.platform == "darwin":
+        from .macos import apple_silicon_gpu_gb
+
+        return apple_silicon_gpu_gb()
     if not shutil.which("nvidia-smi"):
         return None
     try:

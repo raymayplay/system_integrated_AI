@@ -13,6 +13,8 @@ import base64
 import io
 import json
 import os
+import shutil
+import sys
 import time
 import urllib.request
 from typing import Dict, List, Optional, Tuple
@@ -40,6 +42,8 @@ class Screen:
 
     @staticmethod
     def available() -> bool:
+        if sys.platform == "darwin":
+            return shutil.which("osascript") is not None
         if not IS_WINDOWS:
             return False
         try:
@@ -51,6 +55,8 @@ class Screen:
     # ----------------------------------------------------------------- read
     def read(self, window: str = "") -> str:
         """Bring the window to the front and list what's on it."""
+        if sys.platform == "darwin":
+            return self._read_mac(window)
         if not self.available():
             raise ScreenError("Screen control needs Windows and the uiautomation package (pip install uiautomation).")
         import uiautomation as auto
@@ -94,6 +100,33 @@ class Screen:
                     elements.append(f'[{number}] {kind} "{name[:80]}"' + (f' = "{value}"' if value else ""))
                 elif kind_full == "TextControl" and name and len(texts) < 80:
                     texts.append(name[:150])
+        text = " | ".join(texts) or "(no text found)"
+        listing = "\n".join(elements) or "(no clickable elements found; try look_at_screen)"
+        return f"WINDOW: {self._window}\n\nTEXT ON SCREEN:\n{text}\n\nELEMENTS:\n{listing}"
+
+    def _read_mac(self, window: str) -> str:
+        from .macos import INTERACTIVE_ROLES, read_screen
+
+        try:
+            title, items = read_screen(window)
+        except (PermissionError, RuntimeError, ValueError) as exc:
+            raise ScreenError(str(exc)) from exc
+        self._window, self._targets = title, {}
+        elements: List[str] = []
+        texts: List[str] = []
+        valued = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXCheckBox", "AXRadioButton", "AXSlider", "AXSwitch"}
+        for role, name, desc, value, x, y, w, h in items:
+            if w < 3 or h < 3:
+                continue
+            label = " ".join(str(name or desc or "").split())
+            value = " ".join(str(value or "").split())
+            if role in INTERACTIVE_ROLES and len(self._targets) < MAX_ELEMENTS:
+                number = len(self._targets) + 1
+                kind = role[2:]
+                self._targets[number] = (int(x + w / 2), int(y + h / 2), kind, label or value[:40])
+                elements.append(f'[{number}] {kind} "{label[:80]}"' + (f' = "{value[:80]}"' if value and role in valued else ""))
+            elif role == "AXStaticText" and (value or label) and len(texts) < 80:
+                texts.append((value or label)[:150])
         text = " | ".join(texts) or "(no text found)"
         listing = "\n".join(elements) or "(no clickable elements found; try look_at_screen)"
         return f"WINDOW: {self._window}\n\nTEXT ON SCREEN:\n{text}\n\nELEMENTS:\n{listing}"
@@ -280,3 +313,7 @@ def mouse_click(x: int, y: int, double: bool = False, right: bool = False) -> bo
 def scroll_wheel(notches: int) -> None:
     if IS_WINDOWS:
         ctypes.windll.user32.mouse_event(0x0800, 0, 0, int(notches) * 120, 0)
+
+
+if sys.platform == "darwin":  # Quartz events instead of SendInput
+    from .macos import move_mouse, mouse_click, press_combo, scroll_wheel, type_text  # noqa: E402,F811

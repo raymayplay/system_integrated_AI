@@ -16,7 +16,13 @@ LOG_FILE = Path.home() / ".ray" / "ray.log"
 
 
 def remember_python() -> None:
-    """Save which Python runs Ray, so launch_ray.cmd starts the same one (with all the packages)."""
+    """Save which Python runs Ray, so the launchers start the same one (with all the packages)."""
+    if sys.platform == "darwin":
+        try:
+            (LOG_FILE.parent / "python.txt").write_text(sys.executable, encoding="utf-8")
+        except OSError:
+            pass
+        return
     if os.name != "nt":
         return
     exe = Path(sys.executable)
@@ -127,8 +133,10 @@ def live_listening_test() -> int:
 
 
 def install_startup() -> str:
+    if sys.platform == "darwin":
+        return install_mac_login_agent()
     if os.name != "nt":
-        return "Starting with Windows is only supported on Windows."
+        return "Starting at login is supported on Windows and macOS."
     startup = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
     startup.mkdir(parents=True, exist_ok=True)
     pythonw = Path(sys.executable).with_name("pythonw.exe")
@@ -136,6 +144,25 @@ def install_startup() -> str:
     script = startup / "Ray Assistant.cmd"
     script.write_text(f'@echo off\r\nstart "" "{exe}" "{ROOT / "pew.py"}"\r\n', encoding="utf-8")
     return f"Ray will now start when you sign in ({script})."
+
+
+def install_mac_login_agent() -> str:
+    """A LaunchAgent starts Ray when you log in to your Mac."""
+    import plistlib
+
+    agents = Path.home() / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True, exist_ok=True)
+    plist = agents / "com.ray.assistant.plist"
+    with plist.open("wb") as fh:
+        plistlib.dump({
+            "Label": "com.ray.assistant",
+            "ProgramArguments": [sys.executable, str(ROOT / "pew.py")],
+            "WorkingDirectory": str(ROOT),
+            "RunAtLoad": True,
+            "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
+            "StandardErrorPath": str(LOG_FILE.parent / "launchd.log"),
+        }, fh)
+    return f"Ray will now start when you log in ({plist}). To undo: launchctl unload {plist} and delete that file."
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -9,7 +9,10 @@ import io
 import math
 import os
 import queue
+import shutil
 import struct
+import subprocess
+import sys
 import threading
 import time
 import logging
@@ -19,6 +22,7 @@ from typing import Callable, Optional
 from .commands import find_wake_word
 
 IS_WINDOWS = os.name == "nt"
+IS_MAC = sys.platform == "darwin"
 log = logging.getLogger("ray.voice")
 WHISPER_HINT = (
     "Hey Ray, open Chrome. Hey Ray, play lofi music on YouTube. Open Spotify, VS Code, WhatsApp, Bluetooth settings. "
@@ -74,6 +78,11 @@ DONE_CHIME = _tone_wav([(1175.0, 0.08), (784.0, 0.16)], volume=0.2)
 
 
 def play_sound(wav_bytes: bytes) -> None:
+    if IS_MAC:
+        from .macos import play_wav
+
+        play_wav(wav_bytes)
+        return
     if IS_WINDOWS:
         import winsound
 
@@ -98,6 +107,8 @@ class Speaker:
             threading.Thread(target=self._run, daemon=True, name="ray-speaker").start()
 
     def _detect(self) -> bool:
+        if IS_MAC:
+            return shutil.which("say") is not None
         for module in (("win32com.client",) if IS_WINDOWS else ()) + ("pyttsx3",):
             try:
                 __import__(module)
@@ -121,7 +132,7 @@ class Speaker:
 
     def _run(self) -> None:
         try:
-            speak = self._sapi() if IS_WINDOWS else None
+            speak = self._sapi() if IS_WINDOWS else self._mac_say() if IS_MAC else None
         except Exception:
             speak = None
         if speak is None:
@@ -159,6 +170,21 @@ class Speaker:
                 if self._cancel.is_set():
                     voice.Speak("", 3)  # async + purge: stop immediately
                     return
+
+        return speak
+
+    def _mac_say(self) -> Callable[[str], None]:
+        from .macos import say_voice
+
+        voice = say_voice()
+
+        def speak(text: str) -> None:
+            process = subprocess.Popen(["say", *(["-v", voice] if voice else []), "-r", "190", text])
+            while process.poll() is None:
+                if self._cancel.is_set():
+                    process.terminate()  # stop mid-sentence
+                    return
+                time.sleep(0.05)
 
         return speak
 
